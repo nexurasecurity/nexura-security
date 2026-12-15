@@ -31,13 +31,21 @@ class Scanner {
      */
     public function cleanup_abandoned_scans() {
         $last_ping = (int) get_option( 'NEXURA_scan_last_ping', 0 );
-        $queue = get_option( 'NEXURA_scan_queue', [] );
-        
-        // If there's a scan in progress, but no ping in the last 10 minutes
-        if ( ! empty( $queue ) && $last_ping > 0 && ( time() - $last_ping > 600 ) ) {
-            $this->stop_scan(); // This will empty the queue and delete the .json file
-            update_option( 'NEXURA_scan_last_ping', 0, false );
+        // The queue lives in a DB table (the old NEXURA_scan_queue option is no longer used,
+        // which meant this cleanup never ran). A scan with no progress for 6 hours is abandoned.
+        if ( $last_ping <= 0 || ( time() - $last_ping ) < 6 * HOUR_IN_SECONDS ) {
+            return;
         }
+        global $wpdb;
+        $table = $wpdb->prefix . 'NEXURA_scan_queue';
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+        if ( $exists ) {
+            $this->stop_scan(); // empties the queue and deletes the temporary signature file
+        }
+        update_option( 'NEXURA_scan_last_ping', 0, false );
+        delete_option( 'NEXURA_scan_inflight' );
+        delete_option( 'NEXURA_scan_inflight_item' );
     }
 
     private $active_patterns = null;
@@ -54,43 +62,40 @@ class Scanner {
 
         $upload_dir = wp_upload_dir();
         $file_path = $upload_dir['basedir'] . '/nexura-logs/.NEXURA_signatures.json';
-        
+
+        $raw = null;
         if ( file_exists( $file_path ) ) {
             $content = @file_get_contents( $file_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-            if ( $content ) {
-                $raw = json_decode( $content, true );
-                if ( is_array( $raw ) ) {
-                    // Validate each pattern before storing â€” skip any that cause preg errors.
-                    // This prevents broken/missing-delimiter regex from slowing down the scan.
-                    $valid = [];
-                    foreach ( $raw as $key => $data ) {
-                        // Automatically skip ALL noisy binary/executable/packer/generic YARA rules 
-                        // since we are only scanning .php and .js files.
-                        if ( preg_match( '/(Armadillo|Exe|Executable|Archive|domain|VBox|VMWare|Qemu|vmdetect|UPX|ASPack|PE32|ELF|Linux|Torte|Debugger|Packer|Image Hint|Obfuscator|Crypter|Troj|Win32)/i', $key ) ) {
-                            continue;
-                        }
+            $raw     = $content ? json_decode( $content, true ) : null;
+        }
+        // The signature file only exists while a full scan runs. Real-time scans, single-file
+        // checks and the AI fixer's re-check use the bundled signatures instead of none.
+        if ( ! is_array( $raw ) || empty( $raw ) ) {
+            $ms  = new Malware_Signatures();
+            $raw = $ms->get_malware_patterns();
+        }
 
-                        if ( empty( $data['pattern'] ) ) {
-                            $valid[ $key ] = $data;
-                            continue;
-                        }
-                        $pattern = $data['pattern'];
-                        // Ensure pattern has a valid PCRE delimiter
-                        if ( strpos( $pattern, '/' ) !== 0 && strpos( $pattern, '#' ) !== 0 && strpos( $pattern, '~' ) !== 0 ) {
-                            $pattern = '/' . str_replace( '/', '\/', $pattern ) . '/i';
-                            $data['pattern'] = $pattern;
-                        }
-                        // Only add if preg_match doesn't throw an error
-                        if ( @preg_match( $pattern, '' ) !== false ) {
-                            $valid[ $key ] = $data;
-                        }
-                    }
-                    $this->active_patterns = $valid;
-                    return $this->active_patterns;
-                }
+        $valid = [];
+        foreach ( (array) $raw as $key => $data ) {
+            // Skip binary/executable/packer YARA rules: only PHP/JS text is scanned here.
+            if ( preg_match( '/(Armadillo|Exe|Executable|Archive|domain|VBox|VMWare|Qemu|vmdetect|UPX|ASPack|PE32|ELF|Linux|Torte|Debugger|Packer|Image Hint|Obfuscator|Crypter|Troj|Win32)/i', (string) $key ) ) {
+                continue;
+            }
+            if ( ! is_array( $data ) || empty( $data['pattern'] ) || ! is_string( $data['pattern'] ) ) {
+                continue; // nothing to match
+            }
+            $pattern = $data['pattern'];
+            // Ensure pattern has a valid PCRE delimiter
+            if ( strpos( $pattern, '/' ) !== 0 && strpos( $pattern, '#' ) !== 0 && strpos( $pattern, '~' ) !== 0 ) {
+                $pattern         = '/' . str_replace( '/', '\/', $pattern ) . '/i';
+                $data['pattern'] = $pattern;
+            }
+            // Skip any pattern that does not compile, so one bad cloud rule cannot break a scan.
+            if ( @preg_match( $pattern, '' ) !== false ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+                $valid[ $key ] = $data;
             }
         }
-        $this->active_patterns = [];
+        $this->active_patterns = $valid;
         return $this->active_patterns;
     }
 
@@ -204,12 +209,33 @@ class Scanner {
             $directories[] = $upload_dir['basedir'];
         }
 
+        // mu-plugins run on every request and are a favourite hiding place for backdoors.
+        if ( defined( 'WPMU_PLUGIN_DIR' ) && ( get_option( 'NEXURA_scan_plugins', 1 ) || get_option( 'NEXURA_scan_core', 1 ) ) ) {
+            $directories[] = WPMU_PLUGIN_DIR;
+        }
+
         $items_queue = [];
+        $scan_roots  = [];
         foreach ( $directories as $dir ) {
-            if ( is_dir( $dir ) ) {
-                $items_queue[] = [ 'path' => wp_normalize_path( $dir ), 'type' => 'dir' ];
+            $norm = untrailingslashit( wp_normalize_path( $dir ) );
+            if ( is_dir( $dir ) && ! in_array( $norm, $scan_roots, true ) ) {
+                $scan_roots[]  = $norm;
+                $items_queue[] = [ 'path' => $norm, 'type' => 'dir' ];
             }
         }
+        // Every root is expanded once. When the WordPress root is walked, its children that are
+        // roots of their own (wp-admin, plugins, uploads ...) are skipped, so no file is scanned twice.
+        update_option( 'NEXURA_scan_roots', $scan_roots, false );
+
+        // Smart Scan only skips unchanged files when a full scan ran in the last 7 days.
+        // Attackers often back-date file times, so a periodic full scan is forced.
+        $last_completed = (int) get_option( 'NEXURA_last_completed_scan_time', 0 );
+        $last_full      = (int) get_option( 'NEXURA_last_full_scan_time', 0 );
+        $delta_since    = 0;
+        if ( get_option( 'NEXURA_enable_smart_scan', 1 ) && $last_completed > 0 && ( time() - $last_full ) < 7 * DAY_IN_SECONDS ) {
+            $delta_since = $last_completed;
+        }
+        update_option( 'NEXURA_scan_delta_since', $delta_since, false );
         
         // cPanel Root scan (Handled by Pro version hook)
         if ( get_option( 'NEXURA_scan_cpanel_root', 0 ) ) {
@@ -301,6 +327,8 @@ class Scanner {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $wpdb->query( "COMMIT" );
 
+        delete_option( 'NEXURA_scan_inflight' );
+        delete_option( 'NEXURA_scan_inflight_item' );
         update_option( 'NEXURA_scan_total', count( $items_queue ), false );
         update_option( 'NEXURA_scan_processed', 0, false );
         update_option( 'NEXURA_scan_issues', 0, false );
@@ -361,28 +389,40 @@ class Scanner {
                 if ( $file->isFile() ) {
                     $pathname = wp_normalize_path( $file->getPathname() );
                     
-                    $whitelist = [
-                        '/nexura-security/',            // Own plugin
-                        '/nexura-security-pro/',        // Pro plugin extension
-                        '/nexura-quarantine/',          // Quarantined files
-                        '/nexura-logs/',                // Log files
-                        '/sgs-logs/',                   // Legacy Log files
-                        '/nexura-backups/',             // DB backups
-                        '/nexura-redirects/',           // Nexura Product
-                        '/nexura-upload-limits-manager/',// Nexura Product
-                        '/nexura-short-links/',         // Nexura Product
-                        '/secure-access-bridge/',       // Trusted Plugin
-                        '/chat-quote-for-woocommerce/', // Trusted Plugin
-                        '/discountflow-studio-for-woocommerce/', // Trusted Plugin
-                        '/wp-includes/Text/Diff/Engine/shell.php', // WP Core false positive
-                        '/wp-includes/ID3/getid3.php',             // WP Core false positive
-                        '/wp-includes/ID3/getid3.lib.php',         // WP Core false positive
-                        '/wp-includes/kses.php',                   // WP Core false positive
-                        '/shopbuilder_uploads/cache/',             // Cache JS/CSS
-                        '/elementor/css/',                         // Cache JS/CSS
-                        '/elementor/assets/js/',                   // Elementor JS false positives
-                        '/wp-rocket/',                             // Cache files
-                    ];
+                    // Whitelists are anchored to real locations. A plain substring match
+                    // (e.g. "/nexura-security/") let attackers hide malware in any folder with
+                    // that name, such as wp-content/uploads/nexura-security/shell.php.
+                    static $exact_whitelist = null;
+                    if ( null === $exact_whitelist ) {
+                        $plugins_dir = trailingslashit( wp_normalize_path( WP_PLUGIN_DIR ) );
+                        $uploads     = wp_upload_dir();
+                        $up_dir      = trailingslashit( wp_normalize_path( $uploads['basedir'] ) );
+                        $inc_dir     = trailingslashit( wp_normalize_path( ABSPATH . WPINC ) );
+                        $exact_whitelist = [
+                            trailingslashit( wp_normalize_path( NEXURA_PLUGIN_DIR ) ), // Own plugin
+                            $plugins_dir . 'nexura-security-pro/',
+                            // Free and Freemius "premium" copies of this plugin (free -> Pro switch).
+                            $plugins_dir . 'nexura-security/',
+                            $plugins_dir . 'nexura-security-premium/',
+                            $plugins_dir . 'nexura-redirects/',
+                            $plugins_dir . 'nexura-upload-limits-manager/',
+                            $plugins_dir . 'nexura-short-links/',
+                            $plugins_dir . 'secure-access-bridge/',
+                            $plugins_dir . 'chat-quote-for-woocommerce/',
+                            $plugins_dir . 'discountflow-studio-for-woocommerce/',
+                            $up_dir . 'nexura-quarantine/',
+                            $up_dir . 'nexura-logs/',
+                            $up_dir . 'sgs-logs/',
+                            $up_dir . 'nexura-backups/',
+                            $inc_dir . 'Text/Diff/Engine/shell.php',
+                            $inc_dir . 'ID3/getid3.php',
+                            $inc_dir . 'ID3/getid3.lib.php',
+                            $inc_dir . 'kses.php',
+                        ];
+                    }
+                    $whitelist = $exact_whitelist;
+                    // Cache folders: only their CSS/JS output is skipped, never PHP files.
+                    $cache_dirs = [ '/shopbuilder_uploads/cache/', '/elementor/css/', '/elementor/assets/js/', '/wp-rocket/' ];
 
                     // Security: nexura-waf-bootstrap.php is self-generated by Nexura Hardening.
                     // We do NOT blindly whitelist by filename â€” a hacker could name their malware
@@ -399,14 +439,18 @@ class Scanner {
                     // Replace backslashes for reliable strpos matching on Windows
                     $normalized_pathname = str_replace( '\\', '/', $pathname );
                     foreach ( $whitelist as $w_path ) {
-                        if ( strpos( $normalized_pathname, $w_path ) !== false ) {
+                        if ( 0 === strpos( $normalized_pathname, $w_path ) ) {
                             $is_whitelisted = true;
                             break;
                         }
                     }
-                    
-                    if ( strpos( $file->getFilename(), '.NEXURA_ghost_' ) === 0 ) {
-                        $is_whitelisted = true;
+                    if ( ! $is_whitelisted && ! in_array( strtolower( $file->getExtension() ), self::php_executable_extensions(), true ) ) {
+                        foreach ( $cache_dirs as $c_path ) {
+                            if ( strpos( $normalized_pathname, $c_path ) !== false ) {
+                                $is_whitelisted = true;
+                                break;
+                            }
+                        }
                     }
                     
                     // Skip minified CSS files and standard core/plugin vendor JS to prevent false positives,
@@ -427,7 +471,12 @@ class Scanner {
                     }
 
                     $ext = strtolower( $file->getExtension() );
-                    $skip_exts = [ 'css', 'scss', 'less', 'jpg', 'jpeg', 'png', 'gif', 'svg', 'webp', 'mp3', 'mp4', 'woff', 'woff2', 'ttf', 'eot', 'pdf', 'zip', 'tar', 'gz' ];
+                    $skip_exts  = [ 'css', 'scss', 'less', 'svg', 'mp3', 'mp4', 'woff', 'woff2', 'ttf', 'eot', 'pdf', 'zip', 'tar', 'gz' ];
+                    $image_exts = [ 'jpg', 'jpeg', 'png', 'gif', 'webp', 'ico', 'bmp' ];
+                    // Real images are skipped cheaply (16-byte header check); fake ones are scanned.
+                    if ( in_array( $ext, $image_exts, true ) && ! self::is_fake_image( $file->getPathname() ) ) {
+                        continue;
+                    }
                     if ( ! in_array( $ext, $skip_exts, true ) ) {
                         // Smart Scan Delta Check
                         if ( $smart_scan_time > 0 && $file->getMTime() <= $smart_scan_time ) {
@@ -479,7 +528,7 @@ class Scanner {
                     // We target high-risk root files: .php, .js, .htaccess, extensionless files,
                     // common hacker drop files (.txt, .html, .htm), and server-side script types
                     // (.py Python shells, .sh bash scripts, .pl Perl backdoors, .phar PHP archives, .cgi CGI scripts)
-                    if ( in_array( $ext, [ 'php', 'js', 'inc', 'phtml', 'txt', 'html', 'htm', 'py', 'sh', 'pl', 'phar', 'cgi' ], true ) || $filename === '.htaccess' || empty( $ext ) ) {
+                    if ( in_array( $ext, array_merge( self::php_executable_extensions(), [ 'js', 'txt', 'html', 'htm', 'py', 'sh', 'pl', 'cgi', 'ico' ] ), true ) || $filename === '.htaccess' || $filename === '.user.ini' || empty( $ext ) ) {
                         // Smart Scan Delta Check
                         if ( $smart_scan_time > 0 && $file->getMTime() <= $smart_scan_time ) {
                             continue; // Skip unmodified root files
@@ -622,6 +671,9 @@ class Scanner {
 
             // Save completed time for Smart Scan Delta tracking
             update_option( 'NEXURA_last_completed_scan_time', time(), false );
+            if ( 0 === (int) get_option( 'NEXURA_scan_delta_since', 0 ) ) {
+                update_option( 'NEXURA_last_full_scan_time', time(), false );
+            }
 
             // Send Security Alert Email if issues found (Max 1 per 24 hours)
             if ( $issues > 0 ) {
@@ -702,8 +754,38 @@ class Scanner {
             ];
         }
 
+        // --- Crash recovery ("careful mode") ---
+        // If the previous batch never finished, PHP died on one of its files (memory limit,
+        // timeout, broken file ...). The next batches run in careful mode and record each file
+        // before scanning it, so a file that crashes PHP is skipped instead of stalling the scan.
+        $careful = (bool) get_option( 'NEXURA_scan_inflight', 0 );
+        if ( $careful ) {
+            $poison_id = (int) get_option( 'NEXURA_scan_inflight_item', 0 );
+            if ( $poison_id > 0 ) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                $poison = $wpdb->get_row( $wpdb->prepare( "SELECT id, file_path FROM {$wpdb->prefix}NEXURA_scan_queue WHERE id = %d", $poison_id ) );
+                if ( $poison ) {
+                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                    $wpdb->delete( $wpdb->prefix . 'NEXURA_scan_queue', [ 'id' => $poison_id ], [ '%d' ] );
+                    $issues += $this->save_results( $poison->file_path, [ [
+                        'pattern'     => 'unscannable_file',
+                        'risk'        => 'Medium',
+                        'description' => 'This file stopped the scanner (too large or broken), so it was skipped. Please check it manually.',
+                        'confidence'  => 50,
+                        'line_number' => 0,
+                    ] ] );
+                    $processed++;
+                    $queue = array_values( array_filter( $queue, function ( $r ) use ( $poison_id ) {
+                        return (int) $r->id !== $poison_id;
+                    } ) );
+                }
+                delete_option( 'NEXURA_scan_inflight_item' );
+            }
+        }
+        update_option( 'NEXURA_scan_inflight', 1, false );
+
         $start_time = microtime( true );
-        $max_execution_time = 6.0; // 6 seconds per step â€” balanced for speed vs CPU usage
+        $max_execution_time = $careful ? 3.0 : 6.0; // seconds per step â€” balanced for speed vs CPU usage
         $current_file = '';
         $recent_files = [];
         $processed_ids = [];
@@ -726,8 +808,7 @@ class Scanner {
                 $recent_files[] = "Scanning Database: " . $file_path;
                 $findings = $this->scan_database( $file_path );
                 if ( ! empty( $findings ) ) {
-                    $this->save_results( $file_path, $findings );
-                    $issues += count( $findings );
+                    $issues += $this->save_results( $file_path, $findings );
                 }
             } elseif ( $type === 'dir' ) {
                 $processed++;
@@ -737,6 +818,35 @@ class Scanner {
                 // Read immediate children only (Breadth-First)
                 try {
                     if ( is_dir( $file_path ) && is_readable( $file_path ) ) {
+                        static $bfs_ctx = null;
+                        if ( null === $bfs_ctx ) {
+                            $uploads  = wp_upload_dir();
+                            $up_dir   = trailingslashit( wp_normalize_path( $uploads['basedir'] ) );
+                            $roots    = get_option( 'NEXURA_scan_roots', [] );
+                            $bfs_ctx  = [
+                                'roots'      => is_array( $roots ) ? $roots : [],
+                                'skip_dirs'  => [
+                                    trailingslashit( wp_normalize_path( NEXURA_PLUGIN_DIR ) ),
+                                    trailingslashit( wp_normalize_path( WP_PLUGIN_DIR ) ) . 'nexura-security-pro/',
+                                    trailingslashit( wp_normalize_path( WP_PLUGIN_DIR ) ) . 'nexura-security/',
+                                    trailingslashit( wp_normalize_path( WP_PLUGIN_DIR ) ) . 'nexura-security-premium/',
+                                ],
+                                // Nexura's own data folders hold quarantined .bak files, zip/sql backups
+                                // and logs. Only PHP files are scanned there (nothing executable belongs there).
+                                'data_dirs'  => [
+                                    $up_dir . 'nexura-quarantine/',
+                                    $up_dir . 'nexura-logs/',
+                                    $up_dir . 'nexura-backups/',
+                                    $up_dir . 'nexura-snapshots/',
+                                    $up_dir . 'nexura-reports/',
+                                    $up_dir . 'nexura-security/',
+                                    $up_dir . 'sgs-logs/',
+                                ],
+                                'cache_dirs' => [ '/wp-rocket/', '/cache/', '/litespeed-cache/', '/litespeed/' ],
+                                'delta'      => (int) get_option( 'NEXURA_scan_delta_since', 0 ),
+                                'uploads'    => $up_dir,
+                            ];
+                        }
                         $iterator = new \DirectoryIterator( $file_path );
                         foreach ( $iterator as $file ) {
                             if ( $file->isDot() ) continue;
@@ -744,36 +854,70 @@ class Scanner {
                             $pathname = wp_normalize_path( $file->getPathname() );
                             $filename = $file->getFilename();
                             
-                            // Whitelist check
-                            $whitelist = [ '/nexura-security/', '/nexura-security-pro/', '/nexura-quarantine/', '/nexura-logs/', '/nexura-backups/', '/wp-rocket/', '/cache/' ,'/litespeed-cache/', '/litespeed/' ];
-                            $is_whitelisted = false;
-                            foreach ( $whitelist as $w_path ) {
-                                if ( strpos( $pathname, $w_path ) !== false ) {
-                                    $is_whitelisted = true; break;
-                                }
+                            if ( $file->isLink() ) {
+                                continue; // never follow symlinks (loops / scanning outside the site)
                             }
-                            if ( $is_whitelisted ) continue;
-                            
+
                             if ( $file->isDir() ) {
+                                $dir_slash = trailingslashit( $pathname );
+                                // Own folders are skipped only at their real location, so malware
+                                // cannot hide in e.g. uploads/nexura-security/.
+                                if ( in_array( $dir_slash, $bfs_ctx['skip_dirs'], true ) ) {
+                                    continue;
+                                }
+                                // Another scan root: it is expanded on its own.
+                                if ( in_array( untrailingslashit( $pathname ), $bfs_ctx['roots'], true ) ) {
+                                    continue;
+                                }
                                 $new_items[] = [ 'path' => $pathname, 'type' => 'dir' ];
                             } elseif ( $file->isFile() ) {
-                                $ext = strtolower( $file->getExtension() );
-                                $skip_exts = [ 'css', 'scss', 'less', 'jpg', 'jpeg', 'png', 'gif', 'svg', 'webp', 'mp3', 'mp4', 'woff', 'woff2', 'ttf', 'eot', 'pdf', 'zip', 'tar', 'gz' ];
-                                if ( ! in_array( $ext, $skip_exts, true ) ) {
-                                    $last_completed = (int) get_option( 'NEXURA_last_completed_scan_time', 0 );
-                                    $smart_scan_time = ( get_option( 'NEXURA_enable_smart_scan', 1 ) && $last_completed > 0 ) ? $last_completed : 0;
-                                    
-                                    if ( $smart_scan_time > 0 && $file->getMTime() <= $smart_scan_time ) {
+                                $ext    = strtolower( $file->getExtension() );
+                                $is_php = in_array( $ext, self::php_executable_extensions(), true );
+
+                                // Cache and own data folders: skip non-PHP output, but always scan PHP.
+                                if ( ! $is_php ) {
+                                    foreach ( $bfs_ctx['data_dirs'] as $d_path ) {
+                                        if ( 0 === strpos( $pathname, $d_path ) ) {
+                                            continue 2;
+                                        }
+                                    }
+                                    $in_cache = false;
+                                    foreach ( $bfs_ctx['cache_dirs'] as $c_path ) {
+                                        if ( strpos( $pathname, $c_path ) !== false ) {
+                                            $in_cache = true;
+                                            break;
+                                        }
+                                    }
+                                    if ( $in_cache ) {
                                         continue;
                                     }
-                                    
-                                    $new_items[] = [ 'path' => $pathname, 'type' => 'file' ];
                                 }
+
+                                $skip_exts  = [ 'css', 'scss', 'less', 'svg', 'mp3', 'mp4', 'mov', 'webm', 'woff', 'woff2', 'ttf', 'eot', 'otf', 'pdf', 'zip', 'tar', 'gz', 'map', 'po', 'mo', 'pot', 'l10n' ];
+                                $image_exts = [ 'jpg', 'jpeg', 'png', 'gif', 'webp', 'ico', 'bmp', 'avif' ];
+                                if ( in_array( $ext, $skip_exts, true ) ) {
+                                    continue;
+                                }
+                                // Real images are skipped after a 16-byte header check; disguised PHP is scanned.
+                                if ( in_array( $ext, $image_exts, true ) && ! self::is_fake_image( $pathname ) ) {
+                                    continue;
+                                }
+
+                                // Smart Scan: skip unchanged files, except PHP in uploads (never legitimate).
+                                $php_in_uploads = $is_php && 0 === strpos( $pathname, $bfs_ctx['uploads'] );
+                                if ( $bfs_ctx['delta'] > 0 && ! $php_in_uploads && max( $file->getMTime(), $file->getCTime() ) <= $bfs_ctx['delta'] ) {
+                                    continue;
+                                }
+
+                                $new_items[] = [ 'path' => $pathname, 'type' => 'file' ];
                             }
                         }
                     }
                 } catch ( \Exception $e ) {}
             } elseif ( $type === 'file' ) {
+                if ( $careful ) {
+                    update_option( 'NEXURA_scan_inflight_item', (int) $row->id, false );
+                }
                 $processed++;
                 $current_file = $file_path;
                 $recent_files[] = str_replace( ABSPATH, '', $file_path );
@@ -824,8 +968,7 @@ class Scanner {
                     }
 
                     if ( ! empty( $findings ) ) {
-                        $this->save_results( $file_path, $findings );
-                        $issues += count( $findings );
+                        $issues += $this->save_results( $file_path, $findings );
                     }
                 // Removed the dangling brace here
             }
@@ -844,6 +987,10 @@ class Scanner {
         if ( ! empty( $cloud_batch_hashes ) && $use_cloud ) {
             $issues += apply_filters( 'nexura_pro_process_cloud_batch', 0, $cloud_batch_hashes, $cloud_batch_files, $this );
         }
+
+        // The batch finished normally: leave careful mode.
+        delete_option( 'NEXURA_scan_inflight' );
+        delete_option( 'NEXURA_scan_inflight_item' );
 
         // Mark processed
         if ( ! empty( $processed_ids ) ) {
@@ -1072,18 +1219,110 @@ class Scanner {
         if ( $file_size > 1024 * 1024 ) {
             $ext_check = strtolower( pathinfo( $file_path, PATHINFO_EXTENSION ) );
             if ( $ext_check === 'php' && $file_size <= 3 * 1024 * 1024 ) {
-                $head = file_get_contents( $file_path, false, null, 0, 131072 );
-                $tail = file_get_contents( $file_path, false, null, $file_size - 65536, 65536 );
+                $head = @file_get_contents( $file_path, false, null, 0, 131072 );
+                $tail = @file_get_contents( $file_path, false, null, $file_size - 65536, 65536 );
                 $content = ( $head !== false ? $head : '' ) . "\n" . ( $tail !== false ? $tail : '' );
             } else {
                 return $findings;
             }
         } else {
-            $content = file_get_contents( $file_path );
+            $content = @file_get_contents( $file_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- file may be locked/removed by antivirus mid-scan
         }
         
         if ( $content === false ) {
             return $findings;
+        }
+
+        return $this->scan_content( $content, $file_path );
+    }
+
+    /**
+     * File extensions the PHP engine will execute on common server setups.
+     *
+     * @return array
+     */
+    public static function php_executable_extensions() {
+        return [ 'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'pht', 'phar', 'phps', 'inc' ];
+    }
+
+    /**
+     * True for the harmless "Silence is golden" index.php files that WordPress and plugins put
+     * in folders to stop directory listing: PHP tags, comments and whitespace only.
+     *
+     * @param string $content File content.
+     * @return bool
+     */
+    public static function is_empty_php_stub( $content ) {
+        if ( strlen( $content ) > 512 ) {
+            return false;
+        }
+        $tokens = @token_get_all( $content );
+        if ( ! is_array( $tokens ) ) {
+            return false;
+        }
+        foreach ( $tokens as $t ) {
+            if ( ! is_array( $t ) || ! in_array( $t[0], [ T_OPEN_TAG, T_CLOSE_TAG, T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true ) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns true when a file that claims to be an image does not start with real image bytes
+     * (a common way to hide PHP backdoors, e.g. "favicon_abc.ico" or "logo.png" containing PHP).
+     *
+     * @param string $path File path.
+     * @return bool
+     */
+    public static function is_fake_image( $path ) {
+        $fh = @fopen( $path, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+        if ( ! $fh ) {
+            return false;
+        }
+        $head = (string) fread( $fh, 16 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+        fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+        if ( '' === $head ) {
+            return false;
+        }
+        $magic = [ "\x89PNG", "\xFF\xD8\xFF", 'GIF8', 'RIFF', "\x00\x00\x01\x00", "\x00\x00\x02\x00", 'BM' ];
+        foreach ( $magic as $m ) {
+            if ( 0 === strpos( $head, $m ) ) {
+                return false;
+            }
+        }
+        if ( 'ftyp' === substr( $head, 4, 4 ) ) {
+            return false; // AVIF / HEIC
+        }
+        return true;
+    }
+
+    /**
+     * Scans file content that is already in memory. Used by full scans, the real-time
+     * scanner and tests, so detection never needs the file to be re-read.
+     *
+     * @param string $content   File content.
+     * @param string $file_path File path (used for location-based rules and checksums).
+     * @return array Findings.
+     */
+    public function scan_content( $content, $file_path ) {
+        $findings = [];
+        $content  = (string) $content;
+
+        $ext     = strtolower( (string) pathinfo( $file_path, PATHINFO_EXTENSION ) );
+        $is_php  = in_array( $ext, self::php_executable_extensions(), true );
+        $is_js   = in_array( $ext, [ 'js', 'mjs' ], true );
+
+        // PHP code hidden inside an image/icon file (later loaded with include).
+        if ( ! $is_php && in_array( $ext, [ 'ico', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp' ], true ) && preg_match( '/<\?php|<\?=/i', $content ) ) {
+            $findings[] = [
+                'pattern'     => 'php_hidden_in_image: ' . $ext,
+                'risk'        => 'Critical',
+                'description' => 'PHP code hidden inside an image/icon file. Attackers include such files to run a backdoor.',
+                'confidence'  => 99,
+                'line_number' => 0,
+            ];
+            $is_php = true; // analyse the hidden code too
         }
 
         // 1. Root Directory Integrity Check (only for files inside ABSPATH)
@@ -1158,10 +1397,9 @@ class Scanner {
         }
         $upload_dir = $upload_dir_cache;
         
-        if ( strpos( $file_path, $upload_dir['basedir'] ) !== false ) {
-            $ext = strtolower( pathinfo( $file_path, PATHINFO_EXTENSION ) );
-            $suspicious_exts = [ 'php', 'phtml', 'php5', 'phps', 'php7', 'inc', 'pl', 'cgi', 'js', 'exe', 'bat', 'sh', 'cmd' ];
-            if ( in_array( $ext, $suspicious_exts, true ) ) {
+        if ( strpos( wp_normalize_path( $file_path ), wp_normalize_path( $upload_dir['basedir'] ) ) !== false ) {
+            $suspicious_exts = array_merge( self::php_executable_extensions(), [ 'pl', 'cgi', 'py', 'js', 'exe', 'bat', 'sh', 'cmd' ] );
+            if ( in_array( $ext, $suspicious_exts, true ) && ! ( $is_php && self::is_empty_php_stub( $content ) ) ) {
                 $findings[] = [
                     'pattern'     => 'suspicious_upload_ext: ' . $ext,
                     'risk'        => ( $ext === 'js' ) ? 'Medium' : 'High',
@@ -1173,7 +1411,7 @@ class Scanner {
         }
 
         // 2. Built-in Heuristic Threat Scan (Inline — no dynamic PHP file loading)
-        if ( pathinfo( $file_path, PATHINFO_EXTENSION ) === 'php' || pathinfo( $file_path, PATHINFO_EXTENSION ) === 'js' ) {
+        if ( $is_php || $is_js ) {
             if ( $this->api_client && method_exists( $this->api_client, 'scan_inline' ) ) {
                 $api_result = $this->api_client->scan_inline( $content );
 
@@ -1190,15 +1428,26 @@ class Scanner {
         }
 
         // 2.5 Advanced PHP Tokenizer Engine
-        if ( pathinfo( $file_path, PATHINFO_EXTENSION ) === 'php' && get_option( 'NEXURA_scan_tokenizer', 1 ) ) {
+        if ( $is_php && get_option( 'NEXURA_scan_tokenizer', 1 ) ) {
             $tokenizer_findings = $this->analyze_php_tokens( $content );
             if ( ! empty( $tokenizer_findings ) ) {
                 $findings = array_merge( $findings, $tokenizer_findings );
             }
         }
         
+        // 2.54 Hidden administrator creation with hard-coded credentials (persistence backdoor)
+        if ( $is_php && preg_match( '/wp_(?:create|insert)_user\s*\(\s*(?:array\s*\(|\[)?\s*(?:[\'"]user_login[\'"]\s*=>\s*)?[\'"][^\'"]{2,60}[\'"].{0,600}?(?:set_role\s*\(\s*[\'"]administrator[\'"]|[\'"]role[\'"]\s*=>\s*[\'"]administrator[\'"]|add_cap\s*\(\s*[\'"]administrator)/is', $content ) ) {
+            $findings[] = [
+                'pattern'     => 'hardcoded_admin_creation',
+                'risk'        => 'Critical',
+                'description' => 'Code creates an administrator account with a hard-coded username — typical hacker persistence backdoor.',
+                'confidence'  => 93,
+                'line_number' => 0,
+            ];
+        }
+
         // 2.55 PHP Pattern Detection (Free Feature)
-        if ( pathinfo( $file_path, PATHINFO_EXTENSION ) === 'php' ) {
+        if ( $is_php ) {
             $b_findings = $this->analyze_php_b_patterns( $content );
             if ( ! empty( $b_findings ) ) {
                 $findings = array_merge( $findings, $b_findings );
@@ -1206,8 +1455,7 @@ class Scanner {
         }
 
         // 2.6 Advanced JS Heuristics Engine â€” also scan PHP files for injected <script> blocks
-        $file_ext = pathinfo( $file_path, PATHINFO_EXTENSION );
-        if ( $file_ext === 'js' || $file_ext === 'php' ) {
+        if ( $is_js || $is_php ) {
             $js_findings = $this->analyze_js_content( $content );
             if ( ! empty( $js_findings ) ) {
                 $findings = array_merge( $findings, $js_findings );
@@ -1215,7 +1463,7 @@ class Scanner {
         }
 
         // 3. Native Regex Scanning (Fast & Offline) for PHP and JS
-        if ( pathinfo( $file_path, PATHINFO_EXTENSION ) === 'php' || pathinfo( $file_path, PATHINFO_EXTENSION ) === 'js' ) {
+        if ( $is_php || $is_js ) {
             static $native_patterns = null;
             if ( $native_patterns === null ) {
                 $native_patterns = $this->get_active_patterns();
@@ -1243,9 +1491,67 @@ class Scanner {
             }
         }
 
+        // 3a. Hex escapes are normal in regexes and charset tables. Keep the hit only when the
+        // decoded text spells something dangerous.
+        foreach ( $findings as $idx => $f ) {
+            if ( isset( $f['pattern'] ) && false !== strpos( $f['pattern'], 'php_hex_obfuscation' ) ) {
+                $dangerous = false;
+                if ( preg_match_all( '/(?:\\\\x[0-9a-fA-F]{2}){4,}/', $content, $m ) ) {
+                    foreach ( $m[0] as $run ) {
+                        $decoded = strtolower( (string) preg_replace_callback( '/\\\\x([0-9a-fA-F]{2})/', function ( $h ) {
+                            return chr( hexdec( $h[1] ) );
+                        }, $run ) );
+                        if ( preg_match( '/eval|assert|system|exec|passthru|popen|base64|gzinflate|rot13|create_function|_post|_get|_request|_cookie|http:|https:|<script/', $decoded ) ) {
+                            $dangerous = true;
+                            break;
+                        }
+                    }
+                }
+                if ( ! $dangerous ) {
+                    unset( $findings[ $idx ] );
+                } else {
+                    $findings[ $idx ]['risk']       = 'High';
+                    $findings[ $idx ]['confidence'] = 92;
+                }
+            }
+        }
+        $findings = array_values( $findings );
+
+        // 3b. Server config files (.htaccess / .user.ini) — persistence and SEO-spam tricks.
+        $base_name = strtolower( basename( $file_path ) );
+        if ( in_array( $base_name, [ '.htaccess', '.user.ini', 'php.ini' ], true ) ) {
+            if ( preg_match( '/auto_(?:prepend|append)_file\s*[=\s]\s*["\']?[^\s"\'#]+/i', $content ) ) {
+                $findings[] = [
+                    'pattern'     => 'config_auto_prepend',
+                    'risk'        => 'Critical',
+                    'description' => 'Server config forces a PHP file to run before every request (auto_prepend/append_file). Check that this file belongs to a trusted firewall.',
+                    'confidence'  => 85,
+                    'line_number' => 0,
+                ];
+            }
+            if ( preg_match( '/(?:AddHandler|AddType|SetHandler)[^\n]*(?:php|x-httpd)[^\n]*(?:\.jpe?g|\.png|\.gif|\.ico|\.txt|\.html?)/i', $content )
+                || preg_match( '/<Files[^>]*\.(?:jpe?g|png|gif|ico|txt)[^>]*>\s*(?:SetHandler|ForceType)[^\n]*php/i', $content ) ) {
+                $findings[] = [
+                    'pattern'     => 'config_php_handler_on_images',
+                    'risk'        => 'Critical',
+                    'description' => 'Server config makes image/text files run as PHP — used to execute hidden backdoors.',
+                    'confidence'  => 97,
+                    'line_number' => 0,
+                ];
+            }
+            if ( preg_match( '/RewriteCond\s+%\{HTTP_(?:REFERER|USER_AGENT)\}[^\n]*(?:google|bing|yahoo|yandex|baidu|android|iphone|mobile)[\s\S]{0,400}?RewriteRule[^\n]*https?:\/\//i', $content ) ) {
+                $findings[] = [
+                    'pattern'     => 'config_conditional_redirect',
+                    'risk'        => 'Critical',
+                    'description' => 'Hidden redirect: visitors from search engines or phones are sent to another website (SEO spam / redirect hack).',
+                    'confidence'  => 94,
+                    'line_number' => 0,
+                ];
+            }
+        }
+
         // 4. Shannon Entropy Heuristics (Detect heavily obfuscated/encrypted 0-day threat)
-        $ext = pathinfo( $file_path, PATHINFO_EXTENSION );
-        if ( $ext === 'php' || $ext === 'js' ) {
+        if ( $is_php || $is_js ) {
             $entropy = $this->calculate_entropy( $content );
             // Normal PHP/JS files are around 3.5 - 4.5. Encrypted p-loads often exceed 6.0.
             // Core files like class-ftp.php can hit ~5.6 due to dense logic and mixed strings.
@@ -1263,12 +1569,25 @@ class Scanner {
 
         // Filter out whitelisted findings ONLY if we actually found something
         if ( ! empty( $findings ) ) {
-            $whitelisted_patterns = apply_filters( 'nexura_learning_get_whitelisted_patterns', [], $file_path );
-            if ( ! empty( $whitelisted_patterns ) ) {
-                $findings = array_filter( $findings, function( $finding ) use ( $whitelisted_patterns ) {
-                    return ! in_array( $finding['pattern'], $whitelisted_patterns, true );
-                } );
-                $findings = array_values( $findings );
+            // "Mark as safe" decisions made on this site always apply. Community rules (Pro) can
+            // only hide weak heuristic findings, never Critical or high-confidence detections,
+            // so a poisoned community rule cannot hide real malware.
+            $local_wl = (array) apply_filters( 'nexura_learning_get_whitelisted_patterns', [], $file_path );
+            $sets     = apply_filters( 'nexura_learning_get_whitelist_sets', [ 'local' => [], 'community' => [] ], $file_path );
+            $local_wl = array_merge( $local_wl, isset( $sets['local'] ) ? (array) $sets['local'] : [] );
+            $comm_wl  = isset( $sets['community'] ) ? (array) $sets['community'] : [];
+            if ( ! empty( $local_wl ) || ! empty( $comm_wl ) ) {
+                $findings = array_values( array_filter( $findings, function ( $finding ) use ( $local_wl, $comm_wl ) {
+                    $pat = isset( $finding['pattern'] ) ? $finding['pattern'] : '';
+                    if ( in_array( $pat, $local_wl, true ) ) {
+                        return false;
+                    }
+                    if ( in_array( $pat, $comm_wl, true ) ) {
+                        $strong = ( isset( $finding['risk'] ) && 'Critical' === $finding['risk'] ) || ( isset( $finding['confidence'] ) && (int) $finding['confidence'] >= 95 );
+                        return $strong;
+                    }
+                    return true;
+                } ) );
             }
             
             // --- AUTO-WHITELIST WP.ORG CHECKSUMS ---
@@ -1290,7 +1609,7 @@ class Scanner {
         }
 
         // virustotal Cloud Scan
-        if ( ! empty( $findings ) && pathinfo( $file_path, PATHINFO_EXTENSION ) === 'php' ) {
+        if ( ! empty( $findings ) && $is_php && is_readable( $file_path ) ) {
             $vt_finding = $this->check_virustotal( $file_path );
             if ( $vt_finding ) {
                 $findings[] = $vt_finding;
@@ -1309,13 +1628,20 @@ class Scanner {
                 
                 if ( ! is_wp_error( $ai_response ) ) {
                     if ( trim( strtoupper( $ai_response ) ) === 'SAFE' ) {
-                        $findings = []; // AI verified it's safe (False Positive)
+                        // AI may only dismiss weak heuristic findings. Strong signature hits stay,
+                        // so malware that contains text such as "reply SAFE" cannot hide itself.
+                        $findings = array_values( array_filter( $findings, function ( $f ) {
+                            $risk = isset( $f['risk'] ) ? $f['risk'] : 'High';
+                            $conf = isset( $f['confidence'] ) ? (int) $f['confidence'] : 90;
+                            return ( 'Critical' === $risk || $conf >= 95 );
+                        } ) );
                     } else {
                         // AI confirmed it's malware, add AI note to description
                         foreach ( $findings as &$finding ) {
                             $finding['description'] = '[AI Verified] ' . $finding['description'] . ' - AI Note: ' . sanitize_text_field( str_replace( 'MALWARE', '', $ai_response ) );
                             $finding['confidence'] = 100;
                         }
+                        unset( $finding );
                     }
                 }
             }
@@ -1386,6 +1712,10 @@ class Scanner {
         if ( ! $has_suspicious_keyword && preg_match( '/\$[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*\s*\(/', $content ) ) {
             $has_suspicious_keyword = true;
         }
+        // User input reaching include/callbacks/shell backticks.
+        if ( ! $has_suspicious_keyword && preg_match( '/\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)|\$GLOBALS|`/', $content ) ) {
+            $has_suspicious_keyword = true;
+        }
 
         if ( ! $has_suspicious_keyword ) {
             return $findings;
@@ -1407,9 +1737,116 @@ class Scanner {
         }
 
         $total_tokens = count( $filtered_tokens );
+        $superglobals = [ '$_get', '$_post', '$_request', '$_cookie', '$_server', '$_files', '$globals' ];
+        $exec_names   = [ 'assert', 'system', 'exec', 'shell_exec', 'passthru', 'popen', 'proc_open', 'pcntl_exec', 'create_function', 'eval' ];
+        $callback_fns = [ 'call_user_func', 'call_user_func_array', 'array_map', 'array_filter', 'array_walk', 'array_walk_recursive', 'array_reduce', 'usort', 'uasort', 'uksort', 'register_shutdown_function', 'register_tick_function', 'forward_static_call', 'forward_static_call_array', 'iterator_apply', 'ob_start', 'set_error_handler', 'set_exception_handler' ];
+        $tok_is = function ( $t, $id ) {
+            return is_array( $t ) && $t[0] === $id;
+        };
+        $is_superglobal = function ( $t ) use ( $superglobals ) {
+            return is_array( $t ) && T_VARIABLE === $t[0] && in_array( strtolower( $t[1] ), $superglobals, true );
+        };
+        $seen = [];
+        $add  = function ( $key, $risk, $desc, $conf, $line ) use ( &$findings, &$seen ) {
+            if ( isset( $seen[ $key ] ) ) {
+                return;
+            }
+            $seen[ $key ] = true;
+            $findings[]   = [
+                'pattern'     => $key,
+                'risk'        => $risk,
+                'description' => $desc,
+                'confidence'  => $conf,
+                'line_number' => $line,
+            ];
+        };
 
         for ( $i = 0; $i < $total_tokens; $i++ ) {
             $token = $filtered_tokens[$i];
+
+            // A: user input executed as a function: $_GET['f'](...), $GLOBALS['x'](...), $_COOKIE[a]($_COOKIE[b])
+            if ( $is_superglobal( $token ) && isset( $filtered_tokens[ $i + 1 ] ) && '[' === $filtered_tokens[ $i + 1 ] ) {
+                $depth = 0;
+                for ( $j = $i + 1; $j < min( $total_tokens, $i + 40 ); $j++ ) {
+                    if ( '[' === $filtered_tokens[ $j ] ) {
+                        $depth++;
+                    } elseif ( ']' === $filtered_tokens[ $j ] ) {
+                        $depth--;
+                        if ( 0 === $depth ) {
+                            if ( isset( $filtered_tokens[ $j + 1 ] ) && '(' === $filtered_tokens[ $j + 1 ] && '$globals' !== strtolower( $token[1] ) ) {
+                                $add( 'superglobal_function_call', 'Critical', 'User input is executed as a PHP function (' . $token[1] . '[...]()) — classic web-shell technique.', 99, $token[2] );
+                            } elseif ( isset( $filtered_tokens[ $j + 1 ] ) && '(' === $filtered_tokens[ $j + 1 ] ) {
+                                $add( 'globals_function_call', 'High', 'Function called through $GLOBALS[...]() — common in obfuscated backdoors.', 90, $token[2] );
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // B: include/require of user input (remote/local file inclusion backdoor)
+            if ( is_array( $token ) && in_array( $token[0], [ T_INCLUDE, T_INCLUDE_ONCE, T_REQUIRE, T_REQUIRE_ONCE ], true ) ) {
+                for ( $j = $i + 1; $j < min( $total_tokens, $i + 8 ); $j++ ) {
+                    if ( ';' === $filtered_tokens[ $j ] ) {
+                        break;
+                    }
+                    if ( $is_superglobal( $filtered_tokens[ $j ] ) ) {
+                        $add( 'include_user_input', 'Critical', 'File include controlled by user input (' . $filtered_tokens[ $j ][1] . ') — remote/local code execution backdoor.', 97, $token[2] );
+                        break;
+                    }
+                }
+            }
+
+            // C: backtick shell execution with a variable inside: `$_GET[c]`
+            if ( '`' === $token ) {
+                for ( $j = $i + 1; $j < min( $total_tokens, $i + 12 ); $j++ ) {
+                    if ( '`' === $filtered_tokens[ $j ] ) {
+                        break;
+                    }
+                    if ( $tok_is( $filtered_tokens[ $j ], T_VARIABLE ) ) {
+                        $add( 'backtick_shell_exec', 'Critical', 'Shell command run with backticks using a variable — server command execution.', 97, is_array( $filtered_tokens[ $j ] ) ? $filtered_tokens[ $j ][2] : 0 );
+                        break;
+                    }
+                }
+            }
+
+            // E: uploader backdoor: move_uploaded_file( ..., <destination built from raw user input> )
+            if ( $tok_is( $token, T_STRING ) && in_array( strtolower( $token[1] ), [ 'move_uploaded_file', 'copy', 'rename' ], true ) && isset( $filtered_tokens[ $i + 1 ] ) && '(' === $filtered_tokens[ $i + 1 ] ) {
+                $depth = 0;
+                $arg_no = 1;
+                $calls_in_dest = false;
+                for ( $j = $i + 1; $j < min( $total_tokens, $i + 60 ); $j++ ) {
+                    $t = $filtered_tokens[ $j ];
+                    if ( '(' === $t ) {
+                        $depth++;
+                        if ( 2 === $arg_no && $depth > 1 ) {
+                            $calls_in_dest = true; // destination is passed through a function (e.g. sanitize_file_name)
+                        }
+                    } elseif ( ')' === $t ) {
+                        $depth--;
+                        if ( 0 === $depth ) {
+                            break;
+                        }
+                    } elseif ( ',' === $t && 1 === $depth ) {
+                        $arg_no++;
+                    } elseif ( 2 === $arg_no && 1 === $depth && ! $calls_in_dest && $is_superglobal( $t ) ) {
+                        $add( 'raw_upload_destination', 'Critical', 'File is saved to a path taken directly from user input (' . $t[1] . ') — web-shell uploader.', 95, $token[2] );
+                        break;
+                    }
+                }
+            }
+
+            // D: dangerous callbacks: array_map('assert', ...), call_user_func($_GET['f'], ...)
+            if ( $tok_is( $token, T_STRING ) && in_array( strtolower( $token[1] ), $callback_fns, true ) && isset( $filtered_tokens[ $i + 1 ] ) && '(' === $filtered_tokens[ $i + 1 ] ) {
+                $prev = $filtered_tokens[ $i - 1 ] ?? null;
+                $is_method = $tok_is( $prev, T_OBJECT_OPERATOR ) || $tok_is( $prev, T_DOUBLE_COLON ) || $tok_is( $prev, T_FUNCTION );
+                $arg = $filtered_tokens[ $i + 2 ] ?? null;
+                if ( ! $is_method && $tok_is( $arg, T_CONSTANT_ENCAPSED_STRING ) && in_array( strtolower( trim( $arg[1], '\'"' ) ), $exec_names, true ) ) {
+                    $add( 'callback_exec_' . strtolower( trim( $arg[1], '\'"' ) ), 'Critical', 'Dangerous function used as a callback (' . $token[1] . '(' . $arg[1] . ', ...)) to hide code execution.', 96, $token[2] );
+                } elseif ( ! $is_method && $is_superglobal( $arg ) ) {
+                    $add( 'callback_user_input', 'Critical', 'Callback function name taken from user input (' . $token[1] . '(' . $arg[1] . '...)).', 97, $token[2] );
+                }
+            }
             
             // Look for variable functions: $var() or $var( ... )
             // Sequence: T_VARIABLE followed by '('
@@ -1475,21 +1912,24 @@ class Scanner {
                 }
             }
 
-            // String Concatenation Obfuscation
-            // Detect sequence like T_CONSTANT_ENCAPSED_STRING . T_CONSTANT_ENCAPSED_STRING . T_CONSTANT_ENCAPSED_STRING
-            if ( is_array( $token ) && $token[0] === T_CONSTANT_ENCAPSED_STRING ) {
-                if ( isset( $filtered_tokens[$i + 1] ) && $filtered_tokens[$i + 1] === '.' &&
-                     isset( $filtered_tokens[$i + 2] ) && is_array( $filtered_tokens[$i + 2] ) && $filtered_tokens[$i + 2][0] === T_CONSTANT_ENCAPSED_STRING &&
-                     isset( $filtered_tokens[$i + 3] ) && $filtered_tokens[$i + 3] === '.' &&
-                     isset( $filtered_tokens[$i + 4] ) && is_array( $filtered_tokens[$i + 4] ) && $filtered_tokens[$i + 4][0] === T_CONSTANT_ENCAPSED_STRING ) {
-                    
-                    $findings[] = [
-                        'pattern'     => 'string_concatenation_obfuscation',
-                        'risk'        => 'Medium',
-                        'description' => 'Heavy string concatenation detected, often used to hide malicious function names.',
-                        'confidence'  => 80,
-                        'line_number' => $token[2]
-                    ];
+            // String Concatenation Obfuscation: 'sy'.'st'.'em' / 'base'.'64_de'.'code'.
+            // Joining plain strings is normal in HTML/SQL building, so it is only reported when the
+            // joined text spells a dangerous function name. This removes hundreds of false alarms.
+            if ( $tok_is( $token, T_CONSTANT_ENCAPSED_STRING ) && ( $i === 0 || ! $tok_is( $filtered_tokens[ $i - 2 ] ?? null, T_CONSTANT_ENCAPSED_STRING ) || ( $filtered_tokens[ $i - 1 ] ?? null ) !== '.' ) ) {
+                $parts = [ $token[1] ];
+                $j     = $i + 1;
+                while ( isset( $filtered_tokens[ $j + 1 ] ) && '.' === $filtered_tokens[ $j ] && $tok_is( $filtered_tokens[ $j + 1 ], T_CONSTANT_ENCAPSED_STRING ) && count( $parts ) < 40 ) {
+                    $parts[] = $filtered_tokens[ $j + 1 ][1];
+                    $j      += 2;
+                }
+                if ( count( $parts ) >= 2 ) {
+                    $joined = strtolower( implode( '', array_map( function ( $p ) {
+                        return substr( $p, 1, -1 );
+                    }, $parts ) ) );
+                    $joined = preg_replace( '/\s+/', '', $joined );
+                    if ( preg_match( '/^(?:eval|assert|system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec|create_function|base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13|call_user_func(?:_array)?|preg_replace|file_put_contents|move_uploaded_file|fsockopen|curl_exec)$/', $joined ) ) {
+                        $add( 'string_concatenation_obfuscation', 'High', 'Function name split into pieces to hide it ("' . $joined . '") — typical obfuscated backdoor.', 92, $token[2] );
+                    }
                 }
             }
         }
@@ -1648,7 +2088,15 @@ class Scanner {
         global $wpdb;
         $table_name = $wpdb->prefix . 'NEXURA_scan_results';
 
+        // One row per file + rule (the first line where it was seen), so the same
+        // rule matching on several lines does not inflate the threat count.
+        $seen = [];
         foreach ( $findings as $finding ) {
+            $key = isset( $finding['pattern'] ) ? (string) $finding['pattern'] : '';
+            if ( isset( $seen[ $key ] ) ) {
+                continue;
+            }
+            $seen[ $key ] = true;
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery
             $wpdb->insert(
                 $table_name,
@@ -1663,6 +2111,7 @@ class Scanner {
                 [ '%s', '%s', '%s', '%d', '%d', '%s' ]
             );
         }
+        return count( $seen );
     }
 
     /**
@@ -1747,16 +2196,23 @@ class Scanner {
             $url = 'https://api.wordpress.org/core/checksums/1.0/?version=' . $version . '&locale=' . $locale;
             $response = wp_remote_get( $url, [ 'timeout' => 10 ] );
             
-            if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) === 200 ) {
+            $checksums = [];
+            // Some locales have no checksum set; fall back to en_US (same core PHP files).
+            foreach ( array_unique( [ $locale, 'en_US' ] ) as $try_locale ) {
+                $url      = 'https://api.wordpress.org/core/checksums/1.0/?version=' . rawurlencode( $version ) . '&locale=' . rawurlencode( $try_locale );
+                $response = wp_remote_get( $url, [ 'timeout' => 10 ] );
+                if ( is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) !== 200 ) {
+                    continue;
+                }
                 $body = json_decode( wp_remote_retrieve_body( $response ), true );
                 if ( isset( $body['checksums'] ) && is_array( $body['checksums'] ) ) {
                     $checksums = $body['checksums'];
-                    set_transient( $cache_key, $checksums, 7 * DAY_IN_SECONDS );
+                    break;
                 }
-            } else {
-                set_transient( $cache_key, [], 1 * DAY_IN_SECONDS );
-                $checksums = [];
             }
+            // A failed lookup is retried after 15 minutes instead of a whole day,
+            // so a short network hiccup does not cause a day of false alarms.
+            set_transient( $cache_key, $checksums, empty( $checksums ) ? 15 * MINUTE_IN_SECONDS : 7 * DAY_IN_SECONDS );
         }
 
         if ( is_array( $checksums ) && isset( $checksums[ $rel_path ] ) ) {
@@ -1816,25 +2272,43 @@ class Scanner {
             $url = 'https://downloads.wordpress.org/plugin-checksums/' . $plugin_slug . '/' . $plugin_version . '.json';
             $response = wp_remote_get( $url, [ 'timeout' => 10 ] );
             
-            if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) === 200 ) {
-                $body = json_decode( wp_remote_retrieve_body( $response ), true );
-                if ( isset( $body['files'] ) && is_array( $body['files'] ) ) {
-                    $checksums = $body['files'];
-                    set_transient( $cache_key, $checksums, 7 * DAY_IN_SECONDS );
+            $checksums = [];
+            $ttl       = 15 * MINUTE_IN_SECONDS; // network error: retry soon
+            if ( ! is_wp_error( $response ) ) {
+                $code = wp_remote_retrieve_response_code( $response );
+                if ( 200 === $code ) {
+                    $body = json_decode( wp_remote_retrieve_body( $response ), true );
+                    if ( isset( $body['files'] ) && is_array( $body['files'] ) ) {
+                        $checksums = $body['files'];
+                        $ttl       = 7 * DAY_IN_SECONDS;
+                    }
+                } elseif ( 404 === $code ) {
+                    $ttl = 12 * HOUR_IN_SECONDS; // not a WordPress.org plugin
                 }
-            } else {
-                set_transient( $cache_key, [], 1 * DAY_IN_SECONDS );
-                $checksums = [];
             }
+            set_transient( $cache_key, $checksums, $ttl );
         }
 
         if ( is_array( $checksums ) && isset( $checksums[ $plugin_rel_file ] ) ) {
             // Checksums returned by api are usually md5, but sometimes they provide sha256 or both.
             // WP.org plugin api usually returns md5 as the value. If it's an array, look for md5.
-            $expected_hash = is_array( $checksums[ $plugin_rel_file ] ) && isset( $checksums[ $plugin_rel_file ]['md5'] ) ? $checksums[ $plugin_rel_file ]['md5'] : $checksums[ $plugin_rel_file ];
-            if ( is_string( $expected_hash ) ) {
-                $actual_hash = md5_file( $file_path );
-                return hash_equals( $expected_hash, $actual_hash );
+            $entry = $checksums[ $plugin_rel_file ];
+            if ( is_array( $entry ) && ! empty( $entry['sha256'] ) ) {
+                $actual = hash_file( 'sha256', $file_path );
+                foreach ( (array) $entry['sha256'] as $h ) {
+                    if ( is_string( $h ) && hash_equals( $h, (string) $actual ) ) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            // md5 may be a single string or a list (files that changed between builds).
+            $expected = is_array( $entry ) ? ( $entry['md5'] ?? [] ) : $entry;
+            $actual   = (string) md5_file( $file_path );
+            foreach ( (array) $expected as $h ) {
+                if ( is_string( $h ) && hash_equals( $h, $actual ) ) {
+                    return true;
+                }
             }
         }
 
@@ -1978,13 +2452,22 @@ class Scanner {
 
         // Check against the relative path
         if ( isset( $checksums[ $relative_path ] ) ) {
-            $expected_sha256 = isset( $checksums[ $relative_path ]['sha256'] ) ? $checksums[ $relative_path ]['sha256'] : '';
-            $expected_md5 = isset( $checksums[ $relative_path ]['md5'] ) ? $checksums[ $relative_path ]['md5'] : '';
-            
-            if ( ! empty( $expected_sha256 ) ) {
-                return hash_equals( $expected_sha256, hash_file( 'sha256', $file_path ) );
-            } elseif ( ! empty( $expected_md5 ) ) {
-                return hash_equals( $expected_md5, md5_file( $file_path ) );
+            $entry = $checksums[ $relative_path ];
+            if ( is_array( $entry ) && ! empty( $entry['sha256'] ) ) {
+                $actual = (string) hash_file( 'sha256', $file_path );
+                foreach ( (array) $entry['sha256'] as $h ) {
+                    if ( is_string( $h ) && hash_equals( $h, $actual ) ) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            $expected = is_array( $entry ) ? ( $entry['md5'] ?? [] ) : $entry;
+            $actual   = (string) md5_file( $file_path );
+            foreach ( (array) $expected as $h ) {
+                if ( is_string( $h ) && hash_equals( $h, $actual ) ) {
+                    return true;
+                }
             }
         }
 

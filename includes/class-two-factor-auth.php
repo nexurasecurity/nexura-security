@@ -32,6 +32,27 @@ class Two_Factor_Auth {
         
         // XML-RPC
         add_filter( 'xmlrpc_call', [ $this, 'intercept_xmlrpc' ] );
+
+        // A 2FA user's plain password must never work without the code. wp-login.php is
+        // covered by intercept_login(); XML-RPC authenticates without firing wp_login, so
+        // it is closed here. Application Passwords (made for apps) keep working.
+        add_filter( 'authenticate', [ $this, 'block_password_only_api_login' ], 99, 3 );
+    }
+
+    /**
+     * Refuses XML-RPC logins with the account password for users who have 2FA on.
+     */
+    public function block_password_only_api_login( $user, $username, $password ) {
+        if ( ! ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ) {
+            return $user;
+        }
+        if ( ! ( $user instanceof \WP_User ) || did_action( 'application_password_did_authenticate' ) ) {
+            return $user;
+        }
+        if ( get_user_meta( $user->ID, 'NEXURA_2fa_enabled', true ) === '1' ) {
+            return new \WP_Error( 'nexura_2fa_required', __( 'Two-Factor Authentication is enabled for this account. Use an Application Password for XML-RPC.', 'nexura-security' ) );
+        }
+        return $user;
     }
 
     /**
@@ -132,6 +153,11 @@ class Two_Factor_Auth {
      * Intercepts successful WP logins.
      */
     public function intercept_login( $user_login, $user ) {
+        // A passkey already proves two factors (the device and a fingerprint, face or PIN).
+        if ( Passkeys::is_passkey_login() ) {
+            return;
+        }
+
         $is_enabled = get_user_meta( $user->ID, 'NEXURA_2fa_enabled', true );
 
         if ( $is_enabled === '1' ) {
@@ -139,7 +165,10 @@ class Two_Factor_Auth {
             if ( function_exists( 'nexura_is_pro' ) && nexura_is_pro() ) {
                     if ( get_option( 'NEXURA_allow_remember_device', '0' ) === '1' && isset( $_COOKIE['nexura_2fa_remember_' . $user->ID] ) ) {
                         // Sanitize strictly: wp_hash() returns a hex string only.
-                        $cookie_hash   = preg_replace( '/[^a-f0-9]/', '', strtolower( wp_unslash( $_COOKIE['nexura_2fa_remember_' . $user->ID] ) ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+                        // The cookie holds a random token; only its hash is stored, so a leaked
+                        // database cannot be turned into a working "trusted device" cookie.
+                        $cookie_token  = preg_replace( '/[^a-zA-Z0-9]/', '', wp_unslash( $_COOKIE['nexura_2fa_remember_' . $user->ID] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+                        $cookie_hash   = '' !== $cookie_token ? wp_hash( $cookie_token ) : '';
                         $stored_hashes = get_user_meta( $user->ID, 'NEXURA_2fa_remember_hashes', true );
                         if ( is_array( $stored_hashes ) && ! empty( $cookie_hash ) ) {
                             foreach ( $stored_hashes as $stored_hash ) {
@@ -220,7 +249,11 @@ class Two_Factor_Auth {
             $is_valid = false;
             
             // Try TOTP
-            if ( strlen( $code ) === 6 && preg_match('/^[0-9]+$/', $code) && $this->verify_code( $secret, $code ) ) {
+            $step = ( strlen( $code ) === 6 && preg_match( '/^[0-9]+$/', $code ) ) ? $this->match_step( $secret, $code ) : false;
+            $last = (int) get_user_meta( $user->ID, 'NEXURA_2fa_last_step', true );
+            if ( false !== $step && $step > $last ) {
+                // A code works once: a code seen over someone's shoulder or phished cannot be replayed.
+                update_user_meta( $user->ID, 'NEXURA_2fa_last_step', $step );
                 $is_valid = true;
             } else {
                 // Try Recovery Code
@@ -264,7 +297,7 @@ class Two_Factor_Auth {
                             if ( PHP_VERSION_ID >= 70300 ) {
                                 setcookie(
                                     'nexura_2fa_remember_' . $user->ID,
-                                    $hash,
+                                    $token_string,
                                     [
                                         'expires'  => time() + 30 * DAY_IN_SECONDS,
                                         'path'     => COOKIEPATH,
@@ -276,7 +309,7 @@ class Two_Factor_Auth {
                                 );
                             } else {
                                 // Fallback for PHP < 7.3: encode SameSite in the path string.
-                                setcookie( 'nexura_2fa_remember_' . $user->ID, $hash, time() + 30 * DAY_IN_SECONDS, COOKIEPATH . '; SameSite=Strict', COOKIE_DOMAIN, is_ssl(), true );
+                                setcookie( 'nexura_2fa_remember_' . $user->ID, $token_string, time() + 30 * DAY_IN_SECONDS, COOKIEPATH . '; SameSite=Strict', COOKIE_DOMAIN, is_ssl(), true );
                             }
                         }
                     }
@@ -430,6 +463,22 @@ class Two_Factor_Auth {
             }
         }
 
+        return false;
+    }
+
+    /**
+     * Returns the time step the code belongs to, or false.
+     */
+    private function match_step( $secret, $code ) {
+        if ( empty( $secret ) || strlen( (string) $code ) !== 6 ) {
+            return false;
+        }
+        $time_step = (int) floor( $this->get_current_time() / 30 );
+        for ( $i = -1; $i <= 1; $i++ ) {
+            if ( hash_equals( (string) $this->get_totp_code( $secret, $time_step + $i ), (string) $code ) ) {
+                return $time_step + $i;
+            }
+        }
         return false;
     }
 

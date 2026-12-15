@@ -11,7 +11,8 @@ class Global_Threat_Intel {
     private $api_key;
 
     public function __construct() {
-        $this->api_key = get_option( 'NEXURA_license_key', '' );
+        // Freemius license key (v1.0.25); the old NEXURA_license_key option is no longer filled.
+        $this->api_key = class_exists( '\\Nexura_Security\\License_Verifier' ) ? License_Verifier::get_license_key() : '';
         
         // Only register remote sync hooks if the user has opted in to Threat Intelligence.
         // This setting is OFF by default to comply with WordPress.org Guidelines 7 & 9.
@@ -82,8 +83,8 @@ class Global_Threat_Intel {
             }
         }
 
-        // Also sync malicious domains and patterns from Cloudflare/Threat Intel API
-        $this->sync_domains();
+        // Domain / pattern feeds are not offered by the Nexura cloud yet; calling them only
+        // produced failed requests. sync_domains() is kept for a future feed.
     }
 
     private function sync_domains() {
@@ -164,6 +165,10 @@ class Global_Threat_Intel {
     }
 
     public function check_ip_reputation() {
+        // Off unless the owner opted in to the threat network: no query on every page load.
+        if ( get_option( 'NEXURA_enable_threat_intel', '0' ) !== '1' ) {
+            return;
+        }
         if ( is_admin() && \Nexura_Security::can_manage_security() ) {
             return;
         }
@@ -322,14 +327,22 @@ class Global_Threat_Intel {
         $ip = $this->get_client_ip();
         if ( ! $ip || in_array( $ip, [ '127.0.0.1', '::1', 'localhost' ], true ) ) return;
 
+        // The shared blocklist only accepts reports from licensed Pro sites (stops poisoning).
+        if ( '' === (string) $this->api_key ) {
+            return;
+        }
+
         wp_remote_post( $this->api_url . '/report-ip', [
-            'headers' => [ 'Content-Type' => 'application/json', 'Authorization' => 'Bearer ' . $this->api_key ],
-            'body'    => wp_json_encode([
+            'headers'  => [ 'Content-Type' => 'application/json' ],
+            'body'     => wp_json_encode([
                 'ip_address'  => $ip,
                 'reason'      => $reason,
-                'reported_by' => wp_parse_url( site_url(), PHP_URL_HOST )
+                'reported_by' => wp_parse_url( site_url(), PHP_URL_HOST ),
+                'site_url'    => site_url(),
+                'license_key' => $this->api_key,
             ]),
-            'timeout' => 5,
+            'timeout'  => 5,
+            'blocking' => false, // never slow down the visitor's request
         ] );
     }
 

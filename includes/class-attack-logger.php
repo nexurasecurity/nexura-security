@@ -38,13 +38,15 @@ class Attack_Logger {
             return;
         }
 
-        // We leave country as 'Unknown' by default. The UI will fetch it via JS.
+        // Country from trusted local sources only (Cloudflare when really behind it, or the
+        // web server's GeoIP module). No visitor IP is sent to any outside service.
+        $country = ( $ip_address === self::get_client_ip() ) ? self::trusted_country_code() : '';
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
         $wpdb->insert(
             $table_name,
             [
                 'ip_address'   => sanitize_text_field( $ip_address ),
-                'country'      => 'Unknown',
+                'country'      => '' !== $country ? $country : 'Unknown',
                 'attack_type'  => sanitize_text_field( $attack_type ),
                 'action_taken' => sanitize_text_field( $action_taken ),
                 'timestamp'    => current_time( 'mysql' ),
@@ -95,7 +97,62 @@ class Attack_Logger {
             }
         }
 
+        // Reverse proxy on the same server (nginx -> Apache, Varnish, LiteSpeed, many
+        // managed hosts): every visitor arrives as 127.0.0.1. Without this, one attacker
+        // locks out everyone (admin included) and the firewall bans the whole site.
+        // Loopback cannot be faked by a remote client, so its forwarded headers are safe.
+        // Extra proxies (load balancers) can be added with the 'nexura_trusted_proxies' filter.
+        if ( self::is_trusted_proxy( $remote_addr ) ) {
+            if ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
+                // Right-most entry was added by our own proxy; left-most is client-controlled.
+                $chain = array_reverse( array_map( 'trim', explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) ) ) );
+                foreach ( $chain as $hop ) {
+                    if ( filter_var( $hop, FILTER_VALIDATE_IP ) && ! self::is_trusted_proxy( $hop ) ) {
+                        return $hop;
+                    }
+                }
+            }
+            $real = isset( $_SERVER['HTTP_X_REAL_IP'] ) ? trim( sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_REAL_IP'] ) ) ) : '';
+            if ( $real && filter_var( $real, FILTER_VALIDATE_IP ) && ! self::is_trusted_proxy( $real ) ) {
+                return $real;
+            }
+        }
+
         return $remote_addr;
+    }
+
+    /**
+     * Two-letter country code of the current visitor from sources a visitor cannot fake, or ''.
+     */
+    public static function trusted_country_code() {
+        $remote = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+        $candidates = [];
+        if ( ! empty( $_SERVER['HTTP_CF_IPCOUNTRY'] ) && $remote && self::is_trusted_cloudflare_ip( $remote ) ) {
+            $candidates[] = sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_IPCOUNTRY'] ) );
+        }
+        foreach ( [ 'GEOIP_COUNTRY_CODE', 'MM_COUNTRY_CODE', 'GEOIP2_COUNTRY_CODE', 'COUNTRY_CODE' ] as $var ) {
+            if ( ! empty( $_SERVER[ $var ] ) ) {
+                $candidates[] = sanitize_text_field( wp_unslash( $_SERVER[ $var ] ) );
+            }
+        }
+        foreach ( $candidates as $code ) {
+            $code = strtoupper( preg_replace( '/[^A-Za-z]/', '', (string) $code ) );
+            if ( 2 === strlen( $code ) && 'XX' !== $code && 'T1' !== $code ) {
+                return $code;
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Loopback, or an address listed through the 'nexura_trusted_proxies' filter.
+     */
+    public static function is_trusted_proxy( $ip ) {
+        if ( '127.0.0.1' === $ip || '::1' === $ip ) {
+            return true;
+        }
+        $list = apply_filters( 'nexura_trusted_proxies', [] );
+        return is_array( $list ) && in_array( $ip, $list, true );
     }
 
     /**

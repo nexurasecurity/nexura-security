@@ -30,9 +30,14 @@ class Login_Security {
      * Ensures the database schema is up to date (specifically for reCAPTCHA logs).
      */
     public function update_db_schema() {
-        if ( get_option( 'NEXURA_recaptcha_db_version' ) !== '1.0' ) {
+        // WordPress does not run the activation hook when a plugin is UPDATED, so new
+        // tables/columns and protected folders are applied here once per version.
+        // Activator::activate() is safe to re-run (dbDelta + "create if missing" only).
+        $current = defined( 'NEXURA_VERSION' ) ? NEXURA_VERSION : '0';
+        if ( get_option( 'NEXURA_recaptcha_db_version' ) !== '1.0' || get_option( 'NEXURA_installed_version' ) !== $current ) {
             \Nexura_Security\Activator::activate();
             update_option( 'NEXURA_recaptcha_db_version', '1.0' );
+            update_option( 'NEXURA_installed_version', $current, true );
         }
     }
 
@@ -82,6 +87,10 @@ class Login_Security {
      * Hooked on wp_login to check if the user is required to have 2FA.
      */
     public function enforce_2fa_policy( $user_login, $user ) {
+        // A passkey login is already two-factor.
+        if ( Passkeys::is_passkey_login() ) {
+            return;
+        }
         // Enforcing 2FA is a Pro feature
         if ( function_exists( 'nexura_is_pro' ) && nexura_is_pro() ) {
             // Skip if IP is allowlisted

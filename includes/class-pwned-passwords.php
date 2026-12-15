@@ -23,6 +23,46 @@ class Pwned_Passwords {
         
         // Intercept profile password change
         add_action( 'user_profile_update_errors', [ $this, 'check_profile_password' ], 10, 3 );
+
+        // Admin-area users with a leaked password: let them in, but make them change it first.
+        add_action( 'admin_init', [ $this, 'enforce_password_change' ], 1 );
+        add_action( 'admin_notices', [ $this, 'password_change_notice' ] );
+        add_action( 'profile_update', [ $this, 'clear_flag_on_change' ], 10, 2 );
+        add_action( 'after_password_reset', [ $this, 'clear_flag_after_reset' ] );
+    }
+
+    public function enforce_password_change() {
+        if ( wp_doing_ajax() || ! is_user_logged_in() ) {
+            return;
+        }
+        if ( ! get_user_meta( get_current_user_id(), 'NEXURA_pwned_force_change', true ) ) {
+            return;
+        }
+        global $pagenow;
+        if ( 'profile.php' === $pagenow ) {
+            return;
+        }
+        wp_safe_redirect( admin_url( 'profile.php?nexura_pwned=1#password' ) );
+        exit;
+    }
+
+    public function password_change_notice() {
+        if ( is_user_logged_in() && get_user_meta( get_current_user_id(), 'NEXURA_pwned_force_change', true ) ) {
+            echo '<div class="notice notice-error"><p><strong>Nexura Security:</strong> ' . esc_html__( 'Your password appears in a public data breach. Please set a new password below to continue using the dashboard.', 'nexura-security' ) . '</p></div>';
+        }
+    }
+
+    public function clear_flag_on_change( $user_id, $old_user_data ) {
+        $new = get_userdata( $user_id );
+        if ( $new && is_object( $old_user_data ) && $new->user_pass !== $old_user_data->user_pass ) {
+            delete_user_meta( $user_id, 'NEXURA_pwned_force_change' );
+        }
+    }
+
+    public function clear_flag_after_reset( $user ) {
+        if ( is_object( $user ) && isset( $user->ID ) ) {
+            delete_user_meta( $user->ID, 'NEXURA_pwned_force_change' );
+        }
     }
 
     public function check_reset_password( $errors, $user_data ) {
@@ -72,7 +112,8 @@ class Pwned_Passwords {
         $prefix = substr( $hash, 0, 5 );
         $suffix = substr( $hash, 5 );
         $url = 'https://api.pwnedpasswords.com/range/' . $prefix;
-        $response = wp_remote_get( $url, [ 'timeout' => 3 ] );
+        // Add-Padding hides the real size of the answer (privacy option recommended by HIBP).
+        $response = wp_remote_get( $url, [ 'timeout' => 3, 'headers' => [ 'Add-Padding' => 'true' ] ] );
         
         if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) === 200 ) {
             $body = wp_remote_retrieve_body( $response );
@@ -81,7 +122,7 @@ class Pwned_Passwords {
                 if ( empty( $line ) ) continue;
                 $parts = explode( ':', $line );
                 if ( count( $parts ) !== 2 ) continue;
-                if ( trim( $parts[0] ) === $suffix ) {
+                if ( trim( $parts[0] ) === $suffix && (int) trim( $parts[1] ) > 0 ) { // padding rows have count 0
                     return true;
                 }
             }
@@ -95,6 +136,12 @@ class Pwned_Passwords {
         }
 
         if ( $this->is_password_pwned( $password ) ) {
+            // People who use the dashboard are let in and must change the password at once:
+            // blocking them could lock the owner out when the site cannot send email.
+            if ( $user instanceof \WP_User && user_can( $user, 'edit_posts' ) ) {
+                update_user_meta( $user->ID, 'NEXURA_pwned_force_change', 1 );
+                return $user;
+            }
             if ( class_exists( '\\Nexura_Security\\Logger' ) ) {
                 if ( class_exists( '\Nexura_Security\Logger' ) ) {
                     \Nexura_Security\Logger::log( 'Blocked login for user ' . $username . ' due to pwned password.' );

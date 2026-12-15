@@ -121,27 +121,63 @@ class Magic_Link {
     }
 
     public function verify_magic_link() {
-        if ( isset( $_GET['NEXURA_magic_token'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-            $token = sanitize_text_field( wp_unslash( $_GET['NEXURA_magic_token'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-            $user_id = get_transient( 'NEXURA_magic_link_' . $token );
+        // phpcs:disable WordPress.Security.NonceVerification -- the one-time token is the secret.
+        $is_post = isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === $_SERVER['REQUEST_METHOD'];
+        if ( $is_post ) {
+            $raw = isset( $_POST['NEXURA_magic_token'] ) ? sanitize_text_field( wp_unslash( $_POST['NEXURA_magic_token'] ) ) : '';
+        } else {
+            $raw = isset( $_GET['NEXURA_magic_token'] ) ? sanitize_text_field( wp_unslash( $_GET['NEXURA_magic_token'] ) ) : '';
+        }
+        // phpcs:enable WordPress.Security.NonceVerification
+        if ( '' === $raw ) {
+            return;
+        }
+        $token = preg_replace( '/[^a-zA-Z0-9]/', '', $raw );
 
-            // Immediately delete the transient to prevent concurrent race condition logins and clean up invalid attempts
-            delete_transient( 'NEXURA_magic_link_' . $token );
-
-            if ( $user_id ) {
-                $user = get_user_by( 'id', $user_id );
-                if ( $user ) {
-                    wp_set_current_user( $user->ID, $user->user_login );
-                    // remember=false: session-only cookie (expires on browser close).
-                    // secure=is_ssl(): enforce HTTPS-only cookie on SSL sites.
-                    wp_set_auth_cookie( $user->ID, false, is_ssl() );
-                    do_action( 'wp_login', $user->user_login, $user ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-                    wp_safe_redirect( admin_url() );
-                    exit;
-                }
-            } else {
+        if ( ! $is_post ) {
+            // Email security scanners (Outlook Safe Links, Gmail, antivirus) open links on
+            // their own. Spending the token on a plain visit made real users see "expired".
+            // A visit only shows a button; the token is used when the person clicks it.
+            if ( ! $token || ! get_transient( 'NEXURA_magic_link_' . $token ) ) {
                 wp_die( esc_html__( 'This magic link has expired or is invalid. Please request a new one.', 'nexura-security' ), esc_html__( 'Invalid Link', 'nexura-security' ) );
             }
+            nocache_headers();
+            header( 'Referrer-Policy: no-referrer' );
+            if ( ! function_exists( 'login_header' ) ) {
+                // Front-end visit: show the button on the (possibly custom) login page.
+                wp_safe_redirect( add_query_arg( 'NEXURA_magic_token', $token, site_url( 'wp-login.php', 'login' ) ) );
+                exit;
+            }
+            login_header( __( 'Magic Link Login', 'nexura-security' ) );
+            ?>
+            <form method="post" action="<?php echo esc_url( site_url( 'wp-login.php', 'login_post' ) ); ?>">
+                <input type="hidden" name="NEXURA_magic_token" value="<?php echo esc_attr( $token ); ?>" />
+                <p class="submit">
+                    <input type="submit" class="button button-primary button-large" style="width:100%;" value="<?php esc_attr_e( 'Log in now', 'nexura-security' ); ?>" />
+                </p>
+            </form>
+            <?php
+            login_footer();
+            exit;
         }
+
+        $user_id = $token ? get_transient( 'NEXURA_magic_link_' . $token ) : false;
+        // Delete first so the same link can never log in twice (race-safe).
+        if ( $token ) {
+            delete_transient( 'NEXURA_magic_link_' . $token );
+        }
+
+        $user = $user_id ? get_user_by( 'id', $user_id ) : false;
+        if ( ! $user ) {
+            wp_die( esc_html__( 'This magic link has expired or is invalid. Please request a new one.', 'nexura-security' ), esc_html__( 'Invalid Link', 'nexura-security' ) );
+        }
+
+        wp_set_current_user( $user->ID, $user->user_login );
+        // remember=false: session-only cookie (expires on browser close).
+        wp_set_auth_cookie( $user->ID, false, is_ssl() );
+        // Fires 2FA too: a magic link never skips the second factor.
+        do_action( 'wp_login', $user->user_login, $user ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+        wp_safe_redirect( admin_url() );
+        exit;
     }
 }

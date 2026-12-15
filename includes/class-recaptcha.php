@@ -98,12 +98,17 @@ class reCAPTCHA {
             'body' => [
                 'secret'   => $secret_key,
                 'response' => $token,
-                'remoteip' => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : ''
+                'remoteip' => Attack_Logger::get_client_ip()
             ]
         ] );
 
-        if ( is_wp_error( $response ) ) {
-            return false;
+        if ( is_wp_error( $response ) || (int) wp_remote_retrieve_response_code( $response ) >= 500 ) {
+            // Google unreachable (outage, firewall, DNS): do not lock the owner out of their
+            // own site. Brute-force lockout and 2FA still protect the login.
+            if ( class_exists( '\\Nexura_Security\\Logger' ) ) {
+                Logger::log( 'reCAPTCHA check skipped: Google could not be reached.' );
+            }
+            return true;
         }
 
         $body = wp_remote_retrieve_body( $response );
@@ -117,7 +122,7 @@ class reCAPTCHA {
             global $wpdb;
             $table = $wpdb->prefix . 'NEXURA_recaptcha_logs';
             $wpdb->insert( $table, [ // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
-                'ip_address' => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '',
+                'ip_address' => Attack_Logger::get_client_ip(),
                 'action'     => sanitize_text_field( $action ),
                 'score'      => $score,
                 'timestamp'  => current_time( 'mysql' )
@@ -143,6 +148,12 @@ class reCAPTCHA {
     public function verify_login( $user, $username, $password ) {
         if ( empty( $username ) || empty( $password ) ) {
             return $user; // Not a login attempt
+        }
+
+        // Apps (WordPress mobile app, Jetpack, desktop editors) log in through XML-RPC/REST
+        // and cannot show a CAPTCHA. Those paths stay protected by brute-force lockout and 2FA.
+        if ( ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+            return $user;
         }
 
         // Skip reCAPTCHA on the 2FA verification page — no token is present there (sanitize_key lowercases).
@@ -198,7 +209,7 @@ class reCAPTCHA {
         }
 
         $ips = explode( "\n", $allowlist );
-        $client_ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+        $client_ip = Attack_Logger::get_client_ip();
 
         foreach ( $ips as $ip ) {
             $ip = trim( $ip );

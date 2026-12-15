@@ -364,14 +364,19 @@ $NEXURA_offset = $NEXURA_circumference - ( $NEXURA_score / 100 ) * $NEXURA_circu
                                     } elseif ( strlen( $c_name ) === 2 ) {
                                         $c_code = strtolower( $c_name );
                                     }
-                                    $flag_url = $c_code ? 'https://flagcdn.com/16x12/' . $c_code . '.png' : '';
+                                    // Emoji flag built locally: no image is loaded from an outside site.
+                                    $c_flag = '';
+                                    if ( 2 === strlen( $c_code ) && ctype_alpha( $c_code ) ) {
+                                        $c_up   = strtoupper( $c_code );
+                                        $c_flag = '&#' . ( 0x1F1E6 + ord( $c_up[0] ) - 65 ) . ';&#' . ( 0x1F1E6 + ord( $c_up[1] ) - 65 ) . ';';
+                                    }
                                     ?>
-                                    <?php if ( $flag_url ) : ?>
-                                        <img src="<?php echo esc_url( $flag_url ); ?>" alt="<?php echo esc_attr( $c_name ); ?>" style="margin-right: 6px; vertical-align: middle;">
+                                    <?php if ( $c_flag ) : ?>
+                                        <span aria-hidden="true" style="margin-right: 6px;"><?php echo $c_flag; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- two numeric entities built from A-Z only. ?></span>
                                     <?php endif; ?>
                                     <?php echo esc_html( $c_name ); ?>
                                 <?php else: ?>
-                                    <span style="color: #64748b; font-size: 12px; font-style: italic;">Unknown (Pro)</span>
+                                    <span style="color: #64748b; font-size: 12px; font-style: italic;"><?php esc_html_e( 'Unknown', 'nexura-security' ); ?></span>
                                 <?php endif; ?>
                             </td>
                             <td style="padding: 10px 14px;">
@@ -459,53 +464,7 @@ $NEXURA_offset = $NEXURA_circumference - ( $NEXURA_score / 100 ) * $NEXURA_circu
         </div>
         <?php endif; ?>
 
-        <!-- Smart JavaScript for Country Detection via Proprietary Cloudflare Worker -->
-        <script>
-        document.addEventListener('DOMContentLoaded', function() {
-            const countryCells = document.querySelectorAll('.nexura-country-cell');
-            const uniqueIps = new Set();
-            
-            countryCells.forEach(cell => {
-                const ip = cell.getAttribute('data-ip');
-                if (ip && cell.textContent.trim() === 'Unknown (Pro)') {
-                    uniqueIps.add(ip);
-                }
-            });
-
-            if (uniqueIps.size > 0) {
-                const ipArray = Array.from(uniqueIps);
-                
-                fetch('https://sgs-db-worker.sentinel-guard-security.workers.dev/v1/geoip', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ ips: ipArray })
-                })
-                .then(res => res.json())
-                .then(data => {
-                    const countryMap = data.data || {};
-
-                    countryCells.forEach(cell => {
-                        const ip = cell.getAttribute('data-ip');
-                        if (countryMap[ip] && countryMap[ip].code && /^[a-zA-Z]{2}$/.test(countryMap[ip].code)) {
-                            const code = countryMap[ip].code.toLowerCase();
-                            const flagUrl = 'https://flagcdn.com/16x12/' + code + '.png';
-                            cell.textContent = '';
-                            const img = document.createElement('img');
-                            img.src = flagUrl;
-                            img.alt = countryMap[ip].code.toUpperCase();
-                            img.style.marginRight = '6px';
-                            img.style.verticalAlign = 'middle';
-                            cell.appendChild(img);
-                            cell.appendChild(document.createTextNode(' ' + String(countryMap[ip].country || '')));
-                        } else if (cell.textContent.trim() === 'Unknown (Pro)') {
-                            cell.innerHTML = '<span style="color: #64748b; font-size: 12px; font-style: italic;">Unknown</span>';
-                        }
-                    });
-                })
-                .catch(err => console.error('GeoIP Error:', err));
-            }
-        });
-        </script>
+        <?php // Country lookup is done on the server from trusted sources only (no IPs are sent to any outside service). ?>
 
     <?php else : ?>
         <div style="text-align: center; padding: 40px 0; color: var(--nexura-text-muted); border: 1px solid var(--nexura-border); border-radius: 8px; background: rgba(15, 23, 42, 0.4);">

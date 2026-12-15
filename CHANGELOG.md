@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.25] - 2026-12-16
+
+### New Features & Compatibility
+- **Passkey Login (WebAuthn / FIDO2):** Added free server-verified passkey login (fingerprint, face, screen lock, or security key) on the Nexura 2FA page and login screen, which also satisfies 2FA.
+- **Compatibility:** Tested with WordPress 7.2 "Vince" and PHP 8.x.
+- **Pro Trial:** Added a "7-day free trial" link on Pro feature pages.
+
+### Security Hardening
+- **2FA & Auth Hardening:** Closed a 2FA bypass via XML-RPC password login (Application Passwords continue working), enforced single-use 2FA codes, and hardened "remember this device" cookies against database-copy forgery.
+- **Reverse Proxy IP Detection:** Fixed visitor IP detection behind same-server reverse proxies (nginx, Varnish, LiteSpeed) using shared, spoof-safe IP detection across all features.
+- **Privacy:** Removed external GeoIP service calls and flag image loading from the dashboard; country data now comes only from Cloudflare or the server's GeoIP module.
+- **Pro Security Fixes:** Community learning rules can no longer hide strong detections, "mark as safe" decisions remain local, learning DB queries are throttled to once per 12 hours, and shared blocklist reports are restricted to licensed sites without slowing down visitors.
+
+### Malware Scanner & Firewall
+- **Malware Scanner:** Added detections for user-input execution/includes, shell backticks, dangerous callbacks, uploader backdoors, hidden admin creation, split/hex-encoded function names, PHP hidden in images/icons, and malicious `.htaccess`/`.user.ini` rules.
+- **Scanner Coverage & Reliability:** Scans all PHP-executable extensions, `mu-plugins`, and fake images; prevents Smart Scan from skipping back-dated files (forcing a full scan at least every 7 days); applies bundled signatures to real-time/single-file checks; skips crashing files for manual review; and reduces false positives.
+- **Firewall (WAF):** Added blocking for pipe/subshell command injection, Log4Shell/JNDI, `php://`/`phar://` stream abuse, PHP object injection, and additional PHP extensions in uploads; reduced false blocks on normal text, searches, and reviews; and fixed Learning mode so it only logs.
+
+### Bug Fixes & Pro Improvements
+- **Pro Licensing & Integrity:** Pro licenses and trials are now verified by Freemius only, and removed the remote file-integrity check that caused false modification warnings after updates.
+- **AI Repair (Pro):** Fixed Claude, OpenAI GPT-6, and Gemini API requests (temperature settings, response parsing, header auth, and automatic migration of retired models).
+- **Email, Backup & DB Scanner (Pro):** Security alert emails and DB scan alerts now use the site's own mailer with proper hourly rate limiting; Cloud Backup uses the real license without exposing it in the browser; and DB malware scanner batches posts/meta to prevent OOM errors.
+- **Upgrade & Free/Pro Switching:** Automatic DB table and protected folder updates on plugin upgrade; early-boot firewall and scanner now handle Free-to-Pro switching cleanly.
+- **Storage Cleaner & DB Optimizer (Pro):** Improved in-use image detection, Cleanup Bin collision/restore safety, Apache 2.4 protection, orphaned comment/term cleanup, `.htaccess` restore safety in subdirectories, and WordPress 6.6+ indexing compatibility.
+- **General Fixes:** Fixed Privacy Engine fatal error when Pro is inactive, login lockout duration, reCAPTCHA compatibility with the WordPress mobile app/Jetpack, magic link resilience against email scanners, leaked-password admin lockout, and Geo-Blocking with server GeoIP modules.
+
+---
+
 ## [1.0.24] - 2026-11-22
 
 ### Security Hardening

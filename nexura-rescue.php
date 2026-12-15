@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 /**
  * Nexura Security - Disaster Recovery & Rescue Script
- * Version: 1.0.24
+ * Version: 1.0.25
  * 
  * INSTRUCTIONS: Upload this file to the root of your domain (where wp-config.php usually is, or an empty root).
  * Then visit: https://yourdomain.com/nexura-rescue.php

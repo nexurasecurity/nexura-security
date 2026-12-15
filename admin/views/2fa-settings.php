@@ -161,3 +161,5 @@ $otpauth_url = 'otpauth://totp/' . $site_name . ':' . $user_login . '?secret=' .
         </div>
     <?php endif; ?>
 </div>
+
+<?php ( new \Nexura_Security\Passkeys() )->render_settings_section( $current_user ); ?>

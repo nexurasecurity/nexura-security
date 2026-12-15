@@ -148,8 +148,7 @@ class Audit_Logger {
      * Gets the real IP address of the user.
      */
     private function get_client_ip() {
-        // REMOTE_ADDR is the only header that cannot be spoofed — always use it as the base.
-        $ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '127.0.0.1';
-        return $ip;
+        // One shared, spoof-safe source (Cloudflare + same-server proxy aware).
+        return \Nexura_Security\Attack_Logger::get_client_ip();
     }
 }

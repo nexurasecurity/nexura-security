@@ -108,6 +108,8 @@ class Loader {
         $session_manager->init();
         $magic_link = new Magic_Link();
         $magic_link->init();
+        $passkeys = new Passkeys();
+        $passkeys->init();
         
         $recaptcha = new reCAPTCHA();
         $recaptcha->init();

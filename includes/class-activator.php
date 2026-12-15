@@ -206,6 +206,30 @@ class Activator {
             'is_pro' => function_exists( 'nexura_is_pro' ) ? nexura_is_pro() : false,
         ];
         @file_put_contents( $settings_file, wp_json_encode( $settings ), LOCK_EX ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_file_put_contents
+
+        self::repoint_waf_bootstrap();
+    }
+
+    /**
+     * Free -> Pro (Freemius installs Pro in its own folder) or a renamed folder leaves the
+     * early-boot WAF bootstrap pointing at the OLD copy: it then runs stale rules, or
+     * silently stops protecting once the old folder is deleted. Point it at this copy.
+     */
+    public static function repoint_waf_bootstrap() {
+        if ( ! function_exists( 'get_home_path' ) ) {
+            require_once ABSPATH . 'wp-admin/includes/file.php';
+        }
+        $bootstrap = get_home_path() . 'nexura-waf-bootstrap.php';
+        $waf       = NEXURA_PLUGIN_DIR . 'nexura-waf.php';
+        if ( ! file_exists( $bootstrap ) || ! file_exists( $waf ) ) {
+            return;
+        }
+        $current = (string) @file_get_contents( $bootstrap ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+        if ( false === strpos( $current, 'Nexura Security WAF Bootstrap' ) || false !== strpos( $current, addslashes( $waf ) ) ) {
+            return; // not ours, or already correct
+        }
+        $content = "<?php\n// Nexura Security WAF Bootstrap\n// This file is generated automatically. Do not edit.\nif ( file_exists( '" . addslashes( $waf ) . "' ) ) {\n    include_once '" . addslashes( $waf ) . "';\n}\n";
+        @file_put_contents( $bootstrap, $content, LOCK_EX ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_read_file_put_contents
     }
 }
 

@@ -5,8 +5,8 @@
   <br><br>
   <img src="https://img.shields.io/badge/Requires_WP-5.8+-blue.svg?style=for-the-badge" alt="Requires WP">
   <img src="https://img.shields.io/badge/Requires_PHP-7.4+-blue.svg?style=for-the-badge" alt="Requires PHP">
-  <img src="https://img.shields.io/badge/Version-1.0.24-orange.svg?style=for-the-badge" alt="Version">
-  <img src="https://img.shields.io/badge/Tested_up_to-7.1-green.svg?style=for-the-badge" alt="Tested WP">
+  <img src="https://img.shields.io/badge/Version-1.0.25-orange.svg?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/Tested_up_to-7.2-green.svg?style=for-the-badge" alt="Tested WP">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv2-blue.svg?style=for-the-badge" alt="License"></a>
   <br>
   <a href="https://github.com/nexurasecurity/nexura-security/actions/workflows/ci.yml"><img src="https://github.com/nexurasecurity/nexura-security/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -37,7 +37,7 @@ Looking for a **lightweight, faster alternative** to Wordfence, Sucuri, or MalCa
 * **🛡️ Reinfection Guard & Root Cause Analyzer:** Scans persistence vectors (hidden MU-plugins, rogue drop-ins, unauthorized uploads PHP scripts, WP-Cron tasks, database injections, and config tampering) with an interactive attack vector map to stop malware from returning.
 * **🔍 Deep Malware Scanner:** Automatically scans your entire WordPress installation — themes, plugins, uploads, and core files — for hidden backdoors, obfuscated PHP code, suspicious JavaScript, and known malware patterns.
 * **📂 File Integrity Monitor:** Compares your WordPress core files against clean, official versions to detect any unauthorized changes, and checks the root directory for suspicious drops.
-* **🔐 Advanced Login Protection:** Includes Two-Factor Authentication (2FA) with TOTP support and passwordless magic link logins.
+* **🔐 Advanced Login Protection:** Includes Two-Factor Authentication (2FA) with TOTP support, Passkey login (WebAuthn / FIDO2), and passwordless magic link logins.
 * **🚫 Brute-Force & Bot Protection:** Automatically blocks IP addresses after failed login attempts, checks for Pwned Passwords, and stops spam bots with Cloudflare Turnstile or Google reCAPTCHA.
 * **🌍 Cloud-Based Threat Intelligence:** Syncs with the Nexura Threat Intel Cloud to receive up-to-date malicious IP blocklists and attack signatures.
 * **🛠️ Security Hardening (One-Click):** Disable the built-in file editor, block PHP execution in the uploads folder, disable directory listing, and block XML-RPC.

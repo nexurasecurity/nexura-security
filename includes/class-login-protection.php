@@ -160,7 +160,10 @@ class Login_Protection {
 
             // Store the exact expiry timestamp so the login page countdown timer knows when it lifts.
             $expiry = time() + $duration;
-            set_transient( 'NEXURA_lockout_expiry_' . $ip, $expiry, $duration );
+            // Keep the timestamp longer than the lockout itself: if this record vanished at
+            // the same moment, the attempt counter (24 h) would keep the visitor locked out
+            // for a whole day instead of the configured time.
+            set_transient( 'NEXURA_lockout_expiry_' . $ip, $expiry, DAY_IN_SECONDS );
 
             // Store additional data for the Locked IPs admin UI
             $lockout_data = [
@@ -262,16 +265,8 @@ class Login_Protection {
      * Helper to get client IP.
      */
     private function get_client_ip() {
-        $ip = isset( $_SERVER['REMOTE_ADDR'] ) ? preg_replace( '/[^0-9a-fA-F:., ]/', '', sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) ) : '127.0.0.1';
-        
-        if ( isset( $_SERVER['HTTP_CF_CONNECTING_IP'] ) && $this->is_cloudflare_ip( $ip ) ) {
-            $cf_ip = preg_replace( '/[^0-9a-fA-F:., ]/', '', sanitize_text_field( wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) );
-            if ( filter_var( $cf_ip, FILTER_VALIDATE_IP ) ) {
-                $ip = $cf_ip;
-            }
-        }
-        
-        return filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '127.0.0.1';
+        // One shared, spoof-safe source (Cloudflare + same-server proxy aware).
+        return \Nexura_Security\Attack_Logger::get_client_ip();
     }
 
     /**

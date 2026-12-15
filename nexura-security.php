@@ -1,10 +1,10 @@
 <?php
 
 /**
- * Plugin Name: Nexura Security
+ * Plugin Name: Nexura Security – Malware Scanner, Firewall & 2FA
  * Plugin URI: https://wordpress.org/plugins/nexura-security/
  * Description: Enterprise-level WordPress security plugin with malware scanning, file integrity monitoring, vulnerability auditing, and Google Safe Browsing integration.
- * Version: 1.0.24
+ * Version: 1.0.25
  * Author: Nexura Security
  * Author URI: https://profiles.wordpress.org/nexurasecurity/
  * License: GPL-2.0+
@@ -74,7 +74,7 @@ add_action( 'admin_init', function () {
 // phpcs:enable
 // Define Constants
 if ( !defined( 'NEXURA_VERSION' ) ) {
-    define( 'NEXURA_VERSION', '1.0.24' );
+    define( 'NEXURA_VERSION', '1.0.25' );
 }
 if ( !defined( 'NEXURA_PLUGIN_DIR' ) ) {
     define( 'NEXURA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
@@ -190,13 +190,13 @@ if ( !function_exists( 'nexura_fs_uninstall' ) ) {
         global $wpdb;
         if ( get_option( 'NEXURA_delete_data_on_uninstall', '0' ) === '1' ) {
             // 1. Delete all options
-            $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'NEXURA_%'" );
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'NEXURA_%'" );
             // 2. Drop all custom tables
             $tables = [$wpdb->prefix . 'NEXURA_scan_results', $wpdb->prefix . 'NEXURA_activity_logs', $wpdb->prefix . 'NEXURA_threat_ips'];
             foreach ( $tables as $table ) {
-                $wpdb->query( "DROP TABLE IF EXISTS {$table}" );
                 // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange
+                $wpdb->query( "DROP TABLE IF EXISTS {$table}" );
             }
         }
         // 3. Clear scheduled hooks

@@ -52,7 +52,9 @@ class NEXURA_Endpoint_WAF {
         $ip = $this->get_ip();
         if ( ! $ip || in_array( $ip, [ '127.0.0.1', '::1', 'localhost' ], true ) ) return;
 
-        $waf_mode = $this->settings['waf_mode'] ?? 'protecting';
+        // The mode is saved as NEXURA_enable_waf ('protecting' | 'learning'). The old code read a
+        // 'waf_mode' key that is never saved, so Learning mode still blocked and banned visitors.
+        $waf_mode = ( 'learning' === $enable_waf ) ? 'learning' : 'protecting';
 
         // 1. Memory / Fast Ban Check
         if ( $this->is_ip_banned( $ip ) ) {
@@ -152,8 +154,9 @@ class NEXURA_Endpoint_WAF {
         $is_xmlrpc        = ( strpos( $lower_uri, 'xmlrpc.php' ) !== false );
 
         // Direct Execution Defense for Uploads directory
-        if ( $is_uploads && preg_match( '/\.(php|phtml|php3|php4|php5|phps|pht)$/i', $request_uri ) ) {
-            $waf_mode = $this->settings['waf_mode'] ?? 'protecting';
+        $uri_path = (string) parse_url( $request_uri, PHP_URL_PATH );
+        if ( $is_uploads && preg_match( '/\.(php\d?|phtml|phps|pht|phar|inc)$/i', $uri_path ) ) {
+            $waf_mode = ( ( $this->settings['NEXURA_enable_waf'] ?? '' ) === 'learning' ) ? 'learning' : 'protecting';
             $this->fast_block( 'Direct PHP Execution in Uploads Directory', $ip, 403, 3, $waf_mode );
         }
 
@@ -258,21 +261,30 @@ class NEXURA_Endpoint_WAF {
             'External Script Payload'    => ['score' => 35, 'pattern' => '/<script[^>]+src\s*=\s*[\'"]?https?:\/\//i'],
             
             // Contextual SQLi Rules (NO standalone 'select', 'insert', 'update', 'delete')
-            'SQLi UNION SELECT'          => ['score' => 45, 'pattern' => '/\bunion\s+(all\s+)?select\b/i'],
+            // UNION SELECT must be followed by SQL syntax (column list, NULL, *, FROM ...), so a
+            // search such as "union select committee" is not blocked.
+            'SQLi UNION SELECT'          => ['score' => 45, 'pattern' => '/\bunion\b[\s\/*()]+(?:all[\s\/*()]+|distinct[\s\/*()]+)?select\b[\s\/*()]+(?:\*|null\b|\d|@@|0x[0-9a-f]|concat|char\s*\(|group_concat|[\w`.]+\s*(?:,|\bfrom\b))/i'],
             // SQLi Boolean Tautology — tightened to require numeric/quoted literal
             // on BOTH sides of the = operator AND the classic '1'='1' / 1=1 pattern,
             // which dramatically cuts false-positives from legitimate content like
             // "status=active" or "role=admin" in API payloads.
             'SQLi Boolean Tautology' => ['score' => 40, 'pattern' => '/\b(or|and)\b\s+[\'"]?\d+[\'"]?\s*=\s*[\'"]?\d+[\'"]?/i'],
-            'SQLi Functions & Schema'    => ['score' => 45, 'pattern' => '/(\bselect\b\s+.+\s+\bfrom\b|\bsleep\s*\(\s*\d+\s*\)|\bbenchmark\s*\(|\binformation_schema\b|\bextractvalue\s*\(|\bupdatexml\s*\()/i'],
-            'SQLi Comment Injection'     => ['score' => 35, 'pattern' => '/(\/\*!\d*.*?\*\/|[\'"]\s*--\s|;\s*--\s)/i'],
+            // "select ... from" only counts when it looks like SQL (column list, *, functions or a
+            // database table), never for plain sentences like "select one item from the list".
+            'SQLi Functions & Schema'    => ['score' => 45, 'pattern' => '/(\bselect\b[\s\/*(]+(?:\*|@@\w+|null\b|count\s*\(|concat\s*\(|group_concat\s*\(|char\s*\(|0x[0-9a-f]+|[\w`]+(?:\s*,\s*[\w`.]+)+)[\s\S]{0,120}?\bfrom\b|\bselect\b[\s\S]{1,120}?\bfrom\s+`?(?:information_schema|mysql\.|\w*(?:users|usermeta|options)\b)|\bsleep\s*\(\s*\d+\s*\)|\bbenchmark\s*\(|\binformation_schema\b|\bextractvalue\s*\(|\bupdatexml\s*\(|\bwaitfor\s+delay\b|\bpg_sleep\s*\()/i'],
+            // A quote followed by an SQL comment at the END of the value (admin'-- ). Text such as
+            // "great product" -- and more ... is normal writing and is not matched.
+            'SQLi Comment Injection'     => ['score' => 35, 'pattern' => '/(\/\*!\d*.*?\*\/|[\'"]\s*\)*\s*--[\s-]*$|;\s*--[\s-]*$)/i'],
 
-            'Command Injection'          => ['score' => 45, 'pattern' => '/(?:\bexec\s+xp_cmdshell\b|;\s*wget\b|;\s*curl\b|;\s*system\s*\()/i'],
+            'Command Injection'          => ['score' => 45, 'pattern' => '/(?:\bexec\s+xp_cmdshell\b|;\s*wget\b|;\s*curl\b|;\s*system\s*\(|(?:\|\||&&|[;|`])\s*(?:cat\s+\/etc\/|wget\s+|curl\s+|nc\s+-|ncat\s|bash\s+-|sh\s+-c|\/bin\/(?:ba)?sh\b|chmod\s+[0-7]{3}|whoami\b|uname\s+-a|id\s*(?:;|$))|\$\(\s*(?:curl|wget|cat|id|whoami|bash|sh|nc)\b|`\s*(?:id|whoami|uname|cat\s|curl\s|wget\s))/i'],
             'PHP Code Execution Payload' => ['score' => 50, 'pattern' => '/(?:eval\s*\(\s*base64_decode|gzinflate\s*\(\s*base64_decode|passthru\s*\(|shell_exec\s*\()/i'],
             'Path Traversal Probe'       => ['score' => 35, 'pattern' => '/(?:\.\.\/|\.\.\\\|\%2e\%2e\%2f|etc\/passwd|win\.ini|wp-config\.php)/i'],
             'Known Vulnerability Exploit' => ['score' => 50, 'pattern' => '/(?:<!ENTITY\s+|SYSTEM\s+[\'"]file:|wp2shell|wp-includes\/wp-vcd|class-wp-vcd|auto-created-admin)/i'],
             'Remote File Inclusion'      => ['score' => 45, 'pattern' => '/(?:https?|ftp):\/\/[^\/]+\/(?:shell|c' . '99|r' . '57|cmd|backdoor|ws|payload)/i'],
-            'Hex/Base64 Obfuscation'     => ['score' => 20, 'pattern' => '/(?:\\\\x[0-9a-fA-F]{2}){4,}/']
+            'Hex/Base64 Obfuscation'     => ['score' => 20, 'pattern' => '/(?:\\\\x[0-9a-fA-F]{2}){4,}/'],
+            'Log4Shell / JNDI Injection' => ['score' => 50, 'pattern' => '/\$\{(?:jndi|\$\{(?:lower|upper|env|sys)|env:|sys:)[^}]{0,200}/i'],
+            'PHP Stream Wrapper Abuse'   => ['score' => 50, 'pattern' => '/(?:php|phar|expect|zip|glob):\/\/(?:filter|input|stdin|memory|temp|[\w\/.-]{2,})/i'],
+            'PHP Object Injection'       => ['score' => 40, 'pattern' => '/(?:^|[;{\s"])O:\d+:"[A-Za-z_\\\\][\w\\\\]*":\d+:\{/'],
         ];
 
         $triggered_signals = [];
@@ -304,6 +316,8 @@ class NEXURA_Endpoint_WAF {
                 'Known Vulnerability Exploit' => $signal_rules['Known Vulnerability Exploit'],
                 'Remote File Inclusion'       => $signal_rules['Remote File Inclusion'],
                 'Command Injection'           => $signal_rules['Command Injection'],
+                'Log4Shell / JNDI Injection'  => $signal_rules['Log4Shell / JNDI Injection'],
+                'PHP Stream Wrapper Abuse'    => $signal_rules['PHP Stream Wrapper Abuse'],
             ];
             $signal_rules = $critical_rules;
         }
@@ -337,7 +351,8 @@ class NEXURA_Endpoint_WAF {
         $critical_signals = [
             'Known Vulnerability Exploit', 'PHP Code Execution Payload',
             'Remote File Inclusion',       'Command Injection',
-            'SQLi UNION SELECT',
+            'SQLi UNION SELECT',           'Log4Shell / JNDI Injection',
+            'PHP Stream Wrapper Abuse',
         ];
         foreach ( $critical_signals as $sig ) {
             if ( isset( $triggered_signals[ $sig ] ) ) {
@@ -352,7 +367,7 @@ class NEXURA_Endpoint_WAF {
             'External Script Payload',      'Suspicious JS Protocol',
             'SQLi Boolean Tautology',       'SQLi Functions & Schema',
             'SQLi Comment Injection',       'Path Traversal Probe',
-            'Hex/Base64 Obfuscation',
+            'Hex/Base64 Obfuscation',       'PHP Object Injection',
         ];
         foreach ( $serious_signals as $sig ) {
             if ( isset( $triggered_signals[ $sig ] ) ) {
@@ -640,16 +655,34 @@ class NEXURA_Endpoint_WAF {
         // HTTP_CF_IPCOUNTRY is only meaningful when the request actually came
         // through Cloudflare. Without this check an attacker can spoof any country
         // code with a custom header and bypass geo-blocking entirely.
-        $remote_addr = trim( $_SERVER['REMOTE_ADDR'] ?? '' );
-        if ( ! $this->is_cloudflare_ip( $remote_addr ) ) {
-            return false; // Not via Cloudflare — country header cannot be trusted.
-        }
-
-        $country_code = $_SERVER['HTTP_CF_IPCOUNTRY'] ?? '';
-        $country_code = strtoupper( preg_replace( '/[^A-Za-z]/', '', $country_code ) );
+        $country_code = self::trusted_country_code( $this->is_cloudflare_ip( trim( $_SERVER['REMOTE_ADDR'] ?? '' ) ) );
 
         if ( empty( $country_code ) ) return false;
         return in_array( $country_code, $blocked_countries, true );
+    }
+
+    /**
+     * Visitor country from a source a visitor cannot fake:
+     *  - Cloudflare's CF-IPCountry, only when the request really came from Cloudflare;
+     *  - GeoIP variables set by the web server itself (LiteSpeed, nginx/Apache GeoIP and
+     *    MaxMind modules). These are not HTTP_* headers, so clients cannot inject them.
+     * Returns '' when the country is unknown.
+     */
+    public static function trusted_country_code( $via_cloudflare ) {
+        $candidates = [];
+        if ( $via_cloudflare ) {
+            $candidates[] = $_SERVER['HTTP_CF_IPCOUNTRY'] ?? '';
+        }
+        foreach ( [ 'GEOIP_COUNTRY_CODE', 'MM_COUNTRY_CODE', 'GEOIP2_COUNTRY_CODE', 'COUNTRY_CODE' ] as $var ) {
+            $candidates[] = $_SERVER[ $var ] ?? '';
+        }
+        foreach ( $candidates as $code ) {
+            $code = strtoupper( preg_replace( '/[^A-Za-z]/', '', (string) $code ) );
+            if ( 2 === strlen( $code ) && 'XX' !== $code && 'T1' !== $code ) {
+                return $code;
+            }
+        }
+        return '';
     }
 
     private function check_custom_rules( $ip ) {
@@ -704,10 +737,20 @@ class NEXURA_Endpoint_WAF {
 
         // X-Real-IP: trust only when REMOTE_ADDR is a configured trusted proxy.
         // Falls back to private-IP heuristic when no list is configured.
-        if ( ! empty( $_SERVER['HTTP_X_REAL_IP'] ) && $this->is_trusted_proxy( $remote_addr ) ) {
-            $real_ip = filter_var( trim( $_SERVER['HTTP_X_REAL_IP'] ), FILTER_VALIDATE_IP );
-            if ( $real_ip !== false ) {
-                return $real_ip;
+        if ( $this->is_trusted_proxy( $remote_addr ) ) {
+            if ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
+                // Right-most hop was appended by our proxy; the left side is client-controlled.
+                foreach ( array_reverse( array_map( 'trim', explode( ',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) ) as $hop ) {
+                    if ( filter_var( $hop, FILTER_VALIDATE_IP ) && ! $this->is_trusted_proxy( $hop ) ) {
+                        return $hop;
+                    }
+                }
+            }
+            if ( ! empty( $_SERVER['HTTP_X_REAL_IP'] ) ) {
+                $real_ip = filter_var( trim( $_SERVER['HTTP_X_REAL_IP'] ), FILTER_VALIDATE_IP );
+                if ( $real_ip !== false && ! $this->is_trusted_proxy( $real_ip ) ) {
+                    return $real_ip;
+                }
             }
         }
 
@@ -728,10 +771,17 @@ class NEXURA_Endpoint_WAF {
      *   { "trusted_proxies": ["127.0.0.1/32", "10.0.0.1/32"] }
      */
     private function is_trusted_proxy( string $ip ): bool {
+        // Same-server reverse proxy (nginx -> Apache, Varnish, LiteSpeed): loopback
+        // cannot be spoofed by a remote client. Without this every visitor is 127.0.0.1
+        // and one ban would block the whole site.
+        if ( '127.0.0.1' === $ip || '::1' === $ip ) {
+            return true;
+        }
+
         $trusted = $this->settings['trusted_proxies'] ?? [];
 
         if ( empty( $trusted ) || ! is_array( $trusted ) ) {
-            return false; // No explicit list — refuse to guess.
+            return false; // No explicit list — refuse to guess other private addresses.
         }
 
         foreach ( $trusted as $cidr ) {

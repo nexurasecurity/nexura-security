@@ -99,7 +99,9 @@ class API_Client {
                         // Fix SQLite double backslashes
                         $data['pattern'] = str_replace( '\\\\', '\\', $data['pattern'] );
                         
-                        if ( empty( $data['static_string'] ) ) {
+                        // A pre-filter word is only safe when the pattern has no alternatives;
+                        // for "(a|b)" picking one word would silently skip files matching the other.
+                        if ( empty( $data['static_string'] ) && strpos( $data['pattern'], '|' ) === false && strpos( $data['pattern'], '?' ) === false ) {
                             // Extract longest alphanumeric string to use as a pre-filter
                             $clean = preg_replace( '/[^a-zA-Z0-9_]/', ' ', $data['pattern'] );
                             $words = explode( ' ', $clean );

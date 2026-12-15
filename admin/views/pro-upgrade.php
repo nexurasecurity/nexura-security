@@ -54,5 +54,21 @@ if ( ! defined( 'ABSPATH' ) ) {
             <?php esc_html_e( 'Upgrade to Pro Now', 'nexura-security' ); ?>
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
         </a>
+        <?php
+        $nexura_trial_url = '';
+        if ( function_exists( 'nsp_fs' ) ) {
+            $nexura_fs = nsp_fs();
+            if ( is_object( $nexura_fs ) && method_exists( $nexura_fs, 'get_trial_url' ) && method_exists( $nexura_fs, 'is_trial_utilized' ) && ! $nexura_fs->is_trial_utilized() && ! $nexura_fs->is_paying() ) {
+                $nexura_trial_url = $nexura_fs->get_trial_url();
+            }
+        }
+        if ( $nexura_trial_url ) :
+            ?>
+            <p style="margin-top:14px;">
+                <a href="<?php echo esc_url( $nexura_trial_url ); ?>" style="font-weight:600;">
+                    <?php esc_html_e( 'Or try every Pro feature free for 7 days', 'nexura-security' ); ?> &rarr;
+                </a>
+            </p>
+        <?php endif; ?>
     </div>
 </div>

@@ -1,39 +1,34 @@
-=== Nexura Security — Malware Scanner, Firewall, 2FA & WordPress Security ===
+=== Nexura Security – Malware Scanner, Firewall & 2FA ===
 Contributors: nexurasecurity, freemius
 Tags: security, malware scanner, malware removal, firewall, two factor authentication
 Requires at least: 5.8
-Tested up to: 7.1
-Stable tag: 1.0.24
+Tested up to: 7.2
+Stable tag: 1.0.25
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
-Free WordPress security plugin with malware scanner, firewall, 2FA & brute force protection. Lightweight alternative to Wordfence & Sucuri.
+Malware scanner, firewall, 2FA, brute force protection and Reinfection Guard. Upgrade to Pro for one-click cleanup, auto-restore and AI repair.
 
 == Description ==
 
-**Nexura Security** is the ultimate, all-in-one free WordPress security plugin engineered to protect your website from malware, hackers, brute-force attacks, and recurring infections — **100% free, forever**.
+**Nexura Security** is an all-in-one WordPress security plugin that protects your website from malware, hackers, brute-force attacks, and recurring infections.
 
-Whether you run an eCommerce WooCommerce store, business site, blog, or agency network, Nexura Security delivers enterprise-grade cyber defense with zero performance bloat, no database clutter, and no paywalls on essential security features.
+The free version **finds and reports** threats and blocks attacks. **Nexura Security Pro** goes further and **fixes** them for you: one-click malware cleanup, quarantine, WordPress core auto-restore, AI-assisted file repair, scheduled scans, and WooCommerce protection — so you do not need a developer when your site is hacked.
 
-= ⚡ Why Nexura Security is the #1 Free Alternative to Wordfence & Sucuri =
+= ⚡ Why Choose Nexura Security =
 
-Most WordPress security plugins slow down your server, fill your database with millions of log rows, and lock their best features behind expensive subscriptions. **Nexura Security is built differently:**
-
-* **100% Free Core Engine** — Complete malware scanner, firewall, 2FA, brute-force defense, and reinfection root-cause analyzer included at zero cost.
-* **Stop Malware from Returning (Reinfection Guard)** — The only free WordPress security plugin with a dedicated persistence analyzer to find and destroy hidden backdoors that regenerate malware.
+* **Stop Malware from Returning (Reinfection Guard)** — A dedicated persistence analyzer that finds the hidden backdoors that keep regenerating malware.
 * **Engineered for Speed & Low Server Load** — Smart micro-batching technology processes scans smoothly in the background without CPU spikes or slowing down your visitors.
 * **Zero Database Bloat** — Optimized log retention and automated cleanup prevent your database from ballooning in size.
 * **One-Click Instant Lockdown** — Protect your website in under 60 seconds with no complex configuration required.
 
 ---
 
-== 🛡️ 100% Free Features (Everything Included at Zero Cost) ==
-
-Every website deserves enterprise-grade protection. Here is what you get in the free version of Nexura Security:
+== 🛡️ Free Features ==
 
 **🛡️ Reinfection Guard & Root Cause Analyzer (NEW)**
-*Tired of cleaning malware only for it to return hours or days later?* Nexura's revolutionary Reinfection Guard scans all persistence vectors used by sophisticated hackers to automatically regenerate malware:
+Finds the hidden persistence tricks hackers use to bring malware back after cleanup:
 * **Hidden MU-Plugins:** Uncovers hidden Must-Use scripts planted to reinstall backdoors.
 * **Rogue Drop-ins:** Inspects `advanced-cache.php`, `db.php`, and `object-cache.php` for malicious hijackers.
 * **Uploads Directory PHP Execution:** Detects and flags unauthorized executable PHP scripts hidden inside media folders.
@@ -44,18 +39,24 @@ Every website deserves enterprise-grade protection. Here is what you get in the 
 
 **🔍 Deep WordPress Malware Scanner & Cleaner**
 * Scans all core files, plugins, themes, and uploads for backdoors, web shells (WSO, B374k), trojans, eval-base64 obfuscation, phishing scripts, and spam injectors (Balada Injector, Sign1, ClearFake, WP-VCD).
-* Displays severity ratings (Critical, High, Medium, Low) with exact file locations and single-click cleanup.
+* Displays severity ratings (Critical, High, Medium, Low) with exact file locations and line numbers, so you know exactly what to fix (one-click removal is in Pro).
 * Lightweight micro-batch scanner prevents PHP timeouts and server crashes on shared hosting.
 
 **🔥 Web Application Firewall (WAF)**
 * Intercepts and blocks OWASP Top 10 web vulnerabilities before WordPress boots, including SQL Injection (SQLi), Cross-Site Scripting (XSS), Remote File Inclusion (RFI), and Local File Inclusion (LFI).
 * Loads via `auto_prepend_file` for early-stage protection before malicious requests can touch your database.
-* Features automatic attack signature updates to protect against zero-day exploits.
+* Learning mode lets you test the rules safely before blocking; optional Global Threat Intelligence shares and receives attacker IP reputation.
 
 **🔐 Two-Factor Authentication (2FA) & Login Security**
 * Protect your administrator and user accounts with standard RFC 6238 TOTP Two-Factor Authentication.
 * Works seamlessly with Google Authenticator, Microsoft Authenticator, Authy, 1Password, and any TOTP app.
 * Includes a full-screen QR code onboarding wizard and emergency backup recovery codes.
+* Each code works only once, and 2FA cannot be skipped through XML-RPC (apps use Application Passwords).
+
+**🔑 Passkey Login (WebAuthn / FIDO2)**
+* Log in with your fingerprint, face, phone screen lock, Windows Hello or a security key (YubiKey) instead of a password.
+* Passkeys cannot be phished or guessed, and count as two-factor authentication, so no extra code is needed.
+* Add, rename and delete several passkeys per account from the Nexura 2FA page; verified on your own server, with no outside service.
 
 **🔗 Passwordless Magic Link Login**
 * Log in securely with a one-time, time-limited magic link sent directly to your verified email address.
@@ -64,7 +65,8 @@ Every website deserves enterprise-grade protection. Here is what you get in the 
 **🚫 Brute-Force Attack Protection & IP Lockout**
 * Stops automated botnets and password-guessing attacks with intelligent IP lockout.
 * Customizable failed login thresholds, lockout durations, and IP whitelisting/blacklisting.
-* Real-time blocked IP table with geolocation country flags.
+* Real-time blocked IP table (country shown when your site is behind Cloudflare or your host provides GeoIP).
+* Works correctly behind Cloudflare and same-server reverse proxies (nginx, Varnish, LiteSpeed), so one attacker can never lock out everyone.
 
 **🔑 Pwned Password Checker (HaveIBeenPwned Integration)**
 * Checks user passwords against billions of leaked credentials using the secure mathematical k-Anonymity model.
@@ -156,7 +158,7 @@ To provide comprehensive security, Nexura Security connects to several trusted t
 **3. HaveIBeenPwned API (Pwned Passwords)**
 *Used for:* Checking whether a user's password has appeared in known data breaches.
 *Data sent:* Only the first 5 characters of a SHA-1 hash of the password (k-Anonymity model). Your actual password is NEVER sent.
-*When:* Only when a user sets or changes their password and the feature is enabled.
+*When:* Only when the feature is enabled: when a user logs in, sets or changes a password. Users who can open the dashboard are asked to change a leaked password instead of being locked out.
 *Links:* [HaveIBeenPwned Privacy Policy](https://haveibeenpwned.com/Privacy) | [API Terms](https://haveibeenpwned.com/API/v3#Terms)
 
 **4. Google Safe Browsing API**
@@ -183,18 +185,14 @@ To provide comprehensive security, Nexura Security connects to several trusted t
 *When:* During core file integrity checks or when Core Auto-Restore is triggered.
 *Links:* [WordPress Privacy Policy](https://wordpress.org/about/privacy/)
 
-**8. FlagCDN (flagpedia.net)**
-*Used for:* Displaying country flags next to IP addresses in the Blocked IPs table.
-*Data sent:* Country code (derived from IP). No personal data is sent.
-*When:* Only when viewing the Blocked IPs admin page.
+**8. FlagCDN (flagpedia.net) (Pro admin pages only)**
+*Used for:* Country flag images on the Pro Geo-Blocking and IP Intelligence pages.
+*Data sent:* A two-letter country code in the image address (your browser loads the image). No visitor data is sent.
+*When:* Only when an administrator opens those Pro pages. The free version shows flags without loading any image.
 *Links:* [FlagCDN Privacy Policy](https://flagpedia.net/privacy-policy) | [FlagCDN Terms](https://flagpedia.net/terms)
 
-**9. Nexura GeoIP Service**
-*Used for:* Identifying the country of origin for blocked attacker IP addresses, and (in Pro) displaying real-time visitor locations on the live traffic dashboard.
-*Data sent:* IP addresses (attacker IPs in the Free version; visitor IPs in the Pro version only if the Live Traffic GeoIP feature is explicitly enabled).
-*When:* When viewing the Blocked IPs page or the Active Visitor Dashboard.
-*Retention:* IPs are processed in memory at the edge and instantly discarded. Zero data retention. No tracking or profiling occurs.
-*Links:* [Nexura Privacy Policy](https://nexurasecurity.com/privacy-policy)
+**9. Country detection (no outside service)**
+Visitor and attacker countries are read only from Cloudflare (when your site really is behind it) or from your web server's own GeoIP module. No IP address is sent to any outside GeoIP service.
 
 **10. External AI Services (Pro Only)**
 *Used for:* Analyzing potentially malicious files and auto-generating cleaned code via AI (OpenAI, Anthropic, Google Gemini, or Cloudflare AI).
@@ -215,6 +213,18 @@ To provide comprehensive security, Nexura Security connects to several trusted t
 *When:* Only when NTP Time Sync is enabled in 2FA settings.
 *Links:* [Google Privacy Policy](https://policies.google.com/privacy)
 
+**13. Freemius (Licensing, Updates & Optional Usage Data)**
+*Used for:* Managing Pro licenses, trials, checkout and Pro updates, and — only if you opt in — sharing basic usage data to improve the plugin.
+*Data sent:* If you opt in or activate a license: your site URL, WordPress/PHP/plugin versions, and the admin email and name you agree to share.
+*When:* Only after you opt in on the activation screen, start a trial, or activate a Pro license. You can skip the opt-in.
+*Links:* [Freemius Privacy Policy](https://freemius.com/privacy/) | [Freemius Terms](https://freemius.com/terms/)
+
+**14. Nexura Pro Cloud Services (Pro Only)**
+*Used for:* Optional off-site Cloud Backups (Cloudflare R2), Pro cleaning signatures, and the optional Cloudflare AI provider.
+*Data sent:* Your site URL and Pro license key (to confirm the license); backup archives only if you enable Cloud Backup; redacted file content only when you use Cloudflare AI file repair.
+*When:* Only when the matching Pro feature is enabled or used.
+*Links:* [Nexura Privacy Policy](https://nexurasecurity.com/privacy-policy) | [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/)
+
 ---
 
 = 📜 Privacy Policy =
@@ -227,9 +237,6 @@ When the WAF blocks a malicious attack, the attacker's IP and the blocked payloa
 
 **Your Data, Your Control:**
 All scan results, logs, and settings are stored locally in your own WordPress database. Nothing is sent to any external server unless you explicitly enable a cloud feature.
-
-**Privacy Standards:**
-We are committed to respecting user privacy and designing our features with data protection in mind.
 
 **Full Policy:** [Privacy Policy](https://nexurasecurity.com/privacy-policy) | [Terms & Conditions](https://nexurasecurity.com/terms-conditions)
 
@@ -255,8 +262,11 @@ We are committed to respecting user privacy and designing our features with data
 
 == Frequently Asked Questions ==
 
-= Is Nexura Security really free? =
-Yes, 100% free. All core security features — malware scanning, file integrity monitoring, 2FA, brute-force protection, WAF, hardening, database scanning, and the revolutionary Reinfection Guard — are completely free with no usage limits. The Pro version adds advanced automation (like scheduled scans, AI-assisted code fixing, and AST tokenizer analysis) for enterprise sites.
+= Is Nexura Security free? =
+Yes. Core security features — malware scanning, file integrity monitoring, 2FA, brute-force protection, WAF, hardening, database scanning, and the Reinfection Guard — are free with no usage limits. The free version finds and reports problems; you remove them manually.
+
+= What does Pro add? =
+Nexura Security Pro removes threats for you: one-click automated malware cleanup, file quarantine, WordPress core auto-restore, AI-assisted file repair, scheduled automatic scans, WooCommerce security mode, advanced audit logs, and priority support. Every paid plan starts with a 7-day free trial, and your license is managed securely by Freemius.
 
 = Why does WordPress malware keep coming back after cleanup? =
 This is one of the biggest frustrations for WordPress site owners. When you delete an infected file, malware often returns within hours or days because hackers plant stealth **persistence mechanisms** across your site:
@@ -271,7 +281,7 @@ Nexura Security's **Reinfection Guard** is specifically engineered to analyze an
 = How do I clean a hacked WordPress site for free using Nexura Security? =
 1. **Install & Activate:** Install Nexura Security from your WordPress dashboard or upload the zip file.
 2. **Run a Deep Malware Scan:** Go to **Nexura Security → Malware Scanner** and click "Start Scan". Nexura will check all core files, plugins, themes, and uploads.
-3. **One-Click Cleanup:** Review detected threats and click "Clean" to remove malicious backdoors and web shells.
+3. **Remove the threats:** Every finding shows the file, line and reason. With the free version you delete or fix those files yourself (back up first). Nexura Security Pro does this with one click: automatic cleanup, quarantine, core-file restore and AI repair.
 4. **Run Reinfection Guard:** Navigate to **Reinfection Guard** to audit crons, drop-ins, and persistence vectors to ensure malware cannot regenerate.
 5. **Lock Down with 2FA & Hardening:** Enable Two-Factor Authentication (2FA) and One-Click Security Hardening to block future brute-force and exploit attempts.
 
@@ -280,7 +290,7 @@ If you see the red Google Chrome warning "The site ahead contains harmful progra
 
 To fix this issue:
 1. **Scan your site:** Run a Nexura Security deep malware scan to find hidden backdoors, malicious redirects, and infected files.
-2. **Clean the malware:** Remove all detected threats using our one-click cleanup tool.
+2. **Clean the malware:** Remove the detected threats by hand (free) or with one-click cleanup (Pro).
 3. **Check Reinfection Guard:** Neutralize any scheduled crons or persistence scripts that might reinstall the malware.
 4. **Request a Review:** Go to Google Search Console, navigate to "Security Issues", and submit a review request. The warning is usually lifted within 24-72 hours.
 Nexura's built-in Google Safe Browsing Check lets you monitor your blacklist status directly from your WordPress dashboard.
@@ -341,6 +351,45 @@ Yes. There are no restrictions on the number of sites you can protect with the f
 ---
 
 == Changelog ==
+
+= 1.0.25 =
+* **New:** Passkey login (WebAuthn / FIDO2). Users can add passkeys (fingerprint, face, screen lock or security key) on the Nexura 2FA page and sign in with "Log in with a passkey" on the login page. A passkey also satisfies 2FA. Free, verified on your own server.
+* **Compatibility:** Tested with WordPress 7.2 "Vince" and PHP 8.x.
+* **Critical Fix (Pro):** Pro licenses and trials are now verified by Freemius only. Removed the extra remote verification layer that could lock paying customers and trial users out of Pro features when the remote service had a temporary problem.
+* **Critical Fix (Pro):** Removed the remote file-integrity check that could show a false "Pro files have been modified" warning after updates; any old warning is cleared automatically.
+* **AI Fix (Pro):** Fixed Claude AI requests failing with current models (unsupported temperature setting), read the correct text block from responses, and allow longer responses so large files are not cut off.
+* **AI Fix (Pro):** Removed unsupported temperature settings for OpenAI GPT-6 and Gemini, sent the Gemini API key in a header instead of the URL, and automatically upgrade retired models (Claude 3.x, GPT-4.x, Gemini 2.0/2.5) to current ones.
+* **Fix (Pro):** Security alert emails are now always sent through your site's own mailer (works with any SMTP plugin), and the hourly email limit is enforced correctly.
+* **Fix (Pro):** Cloud Backup now uses your real license for upload, list and restore; the license key is no longer exposed in the browser.
+* **Fix (Pro):** Database malware scanner now reads posts and meta in batches, preventing out-of-memory errors on large sites and WooCommerce stores.
+* **Fix:** Privacy Engine page no longer causes a fatal error when Pro is not active.
+* **Scanner:** New detections for web shells and backdoors: user input run as a function, include of user input, shell backticks, dangerous callbacks (array_map/call_user_func), uploader backdoors, hidden administrator creation, function names split into pieces or hex-encoded, PHP hidden inside images and icons, and malicious .htaccess / .user.ini rules (PHP on images, auto_prepend_file, search-engine redirects).
+* **Scanner:** Now scans every PHP-executable extension (.phtml, .php7, .phar, .inc ...), mu-plugins, and fake images; files back-dated by attackers are no longer skipped by Smart Scan, and a full scan is forced at least every 7 days.
+* **Scanner:** Fixed folders being scanned twice and malware hiding in folders named like trusted ones (e.g. uploads/cache/ or uploads/nexura-security/).
+* **Scanner:** Far fewer false alarms: plain string joining and harmless hex escapes in regexes are no longer reported; empty "Silence is golden" index.php files are ignored; WordPress.org checksum lookups retry quickly after a network error and support every locale.
+* **Scanner:** Bundled signatures now also apply to real-time and single-file checks (they were only loaded during a full scan).
+* **Scanner:** Self-healing: a file that crashes PHP is skipped and reported for manual review instead of stopping the scan; abandoned scans are cleaned up automatically; repeated matches no longer inflate the threat count.
+* **Firewall:** Now blocks pipe and subshell command injection, Log4Shell/JNDI, php:// and phar:// stream abuse, PHP object injection and more PHP extensions in uploads.
+* **Firewall:** Fewer false blocks of real visitors: normal sentences such as "select one item from the list", searches containing "union select", and reviews containing quotes and dashes are no longer blocked.
+* **Firewall Fix:** Learning mode now only logs; previously it could still block and ban visitors.
+* **Security Fix (Pro):** Community learning rules can no longer hide strong detections, "mark as safe" decisions are kept on your site, and the learning database is contacted once per 12 hours instead of for every flagged file.
+* **Readme:** Clearer Free vs Pro description and added Freemius and Pro cloud service disclosures.
+* **Upgrade Fix:** Database tables and protected folders are now updated automatically after a plugin update (previously only on first activation), so sites updating from older versions get every new feature without reactivating.
+* **Upgrade Fix:** After switching from Free to Pro, the early-boot firewall now points to the active copy of the plugin, and the scanner no longer reports the other Nexura copy.
+* **Storage Cleaner Fix (Pro):** Images still in use are no longer listed as unused: the scanner now checks image URLs in content (including resized copies), custom fields (ACF and similar), site icon, logo, widgets, category images and WooCommerce galleries, and keeps recent uploads and images attached to existing pages for review.
+* **Storage Cleaner Fix (Pro):** Two files with the same name no longer overwrite each other in the Cleanup Bin, a restore never overwrites a newer file, and the bin folder is protected on Apache 2.4.
+* **DB Optimizer Fix (Pro):** Cleanup now also removes comments, comment meta and category/tag links left behind by deleted posts, recounts categories and tags, and clears expired network transients.
+* **DB Optimizer Fix (Pro):** "Restore default .htaccess" no longer breaks sites installed in a sub-folder, refuses to run if the backup fails, and shows the real result; the indexing tool no longer adds a duplicate index on WordPress 6.6+; failed requests no longer leave buttons stuck.
+* **Security Fix (Pro):** Shared blocklist reports now come only from licensed sites, sent without slowing down visitors; database scan alerts are sent with your site's own mailer.
+* **Pro:** Added a "7-day free trial" link on Pro feature pages.
+* **Security Fix:** 2FA can no longer be skipped by logging in through XML-RPC with only the password (Application Passwords keep working), each 2FA code works only once, and "remember this device" cookies can no longer be forged from a database copy.
+* **Security Fix:** Correct visitor IP behind same-server reverse proxies (nginx, Varnish, LiteSpeed). Before, every visitor looked like 127.0.0.1: the firewall skipped all checks and one attacker could lock out everyone. All features now use one shared, spoof-safe IP detection.
+* **Fix:** Login lockouts now end after the configured time (they could last 24 hours).
+* **Fix:** reCAPTCHA no longer blocks the WordPress mobile app or Jetpack, and no longer locks you out when Google cannot be reached.
+* **Fix:** Magic login links keep working when email security scanners (Outlook, Gmail) open them first.
+* **Fix:** Leaked-password check no longer locks administrators out: dashboard users must set a new password right after login.
+* **Privacy:** The dashboard no longer sends attacker IPs to an outside GeoIP service or loads flag images; countries come only from Cloudflare or your server's GeoIP module.
+* **Fix (Pro):** Geo-Blocking now also works with server GeoIP modules and clearly shows whether country detection is available on your site.
 
 = 1.0.24 =
 * **Security Hardening:** Eliminated dynamic PHP file loading in the malware scanner in favor of inline heuristic scanning, and added strict option allowlist/denylist sanitization to JSON settings import.
@@ -532,13 +581,10 @@ Yes. There are no restrictions on the number of sites you can protect with the f
 
 ---
 
-== Changelog (Full) ==
-
-For a full structured changelog, see [CHANGELOG.md](https://github.com/nexurasecurity/nexura-security/blob/main/CHANGELOG.md) on GitHub.
-
----
-
 == Upgrade Notice ==
+
+= 1.0.25 =
+Adds passkey login. Important security update: closes a 2FA bypass via XML-RPC, fixes visitor IP detection behind proxies and login lockout length, improves the malware scanner and firewall, and makes Pro licenses, trials, AI repair and backups reliable. Recommended for all users.
 
 = 1.0.24 =
 Important security and stability update: Hardens admin UI and file remediation, fixes Instant Hardening toggles, Ghost Admin detection, Custom Login + 2FA compatibility, WAF learning mode, and updates AI models and 2026 PHP EOL checks. Recommended for all users.

@@ -170,6 +170,15 @@ class Activator {
             $remaining = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table_scans}" );
             update_option( 'NEXURA_scan_issues', $remaining, false );
             delete_transient( 'nexura_scan_counts' );
+
+            // Check saved results again with the rules of this version, so false alarms that an
+            // older version reported disappear without a new scan.
+            try {
+                Scanner::recheck_results();
+                Reinfection_Engine::rescore_saved_result();
+            } catch ( \Throwable $e ) {
+                unset( $e ); // never block activation
+            }
         }
 
         // Generate initial WAF settings for Endpoint WAF

@@ -51,7 +51,7 @@ if ( ! defined( 'ABSPATH' ) ) {
             <div style="margin-bottom: 16px;">
                 <h4 style="color: #f3f4f6; margin: 0 0 5px 0; font-size: 15px;">1. Designed for low database overhead</h4>
                 <p style="color: var(--nexura-text-secondary); line-height: 1.6; font-size: 14px; margin: 0;">
-                    Unlike traditional security plugins that store millions of logs in your WordPress database (making your site extremely slow), Nexura offloads logs to the filesystem or <strong>Cloudflare D1</strong>. Your site remains lightning fast.
+                    Nexura keeps only short logs: the firewall log is a small file outside your database, the attack log is limited to 500 entries, and old logs are deleted automatically after the period you choose.
                 </p>
             </div>
 

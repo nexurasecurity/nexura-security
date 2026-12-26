@@ -69,6 +69,9 @@ class Loader {
             $rest_sec_free->init();
         }
 
+        $probe_guard = new Probe_Guard();
+        $probe_guard->init();
+
         if ( class_exists( 'Nexura_Security\Global_Threat_Intel' ) ) {
             $threat_intel = new Global_Threat_Intel();
         }

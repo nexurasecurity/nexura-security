@@ -694,7 +694,7 @@ class Admin {
 
             // Pro Features (Registered under nexura-hidden to grant permission)
             'privacy-engine'       => __( 'Privacy Engine', 'nexura-security' ),
-            'privacy-whitelabel'   => __( 'Privacy Engine', 'nexura-security' ),
+            'privacy-whitelabel'   => __( 'Privacy & Data', 'nexura-security' ),
             'waf-analytics'        => __( 'WAF Analytics', 'nexura-security' ),
             'active-monitoring'    => __( 'Active Monitoring', 'nexura-security' ),
             'vulnerability-audit'  => __( 'Vulnerability Audit', 'nexura-security' ),
@@ -870,7 +870,6 @@ class Admin {
         wp_enqueue_style( 'nexura-admin-style', NEXURA_PLUGIN_URL . 'admin/css/admin-style.css', [], NEXURA_VERSION );
         wp_enqueue_style( 'nexura-pro-upgrade-modal', NEXURA_PLUGIN_URL . 'admin/css/pro-upgrade-modal.css', [ 'nexura-admin-style' ], NEXURA_VERSION );
         wp_enqueue_script( 'nexura-admin-script', NEXURA_PLUGIN_URL . 'admin/js/admin-script.js', [ 'jquery', 'nexura-chartjs', 'nexura-qrcode' ], NEXURA_VERSION, true );
-        wp_enqueue_script( 'nexura-malware-scan-cpu', NEXURA_PLUGIN_URL . 'admin/js/malware-scan-cpu.js', [], NEXURA_VERSION, true );
 
         // Reinfection Guard specific assets
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -909,7 +908,7 @@ class Admin {
         
         $cached_counts = get_transient( 'nexura_scan_counts' );
         if ( false === $cached_counts ) {
-            $high_count   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table_name} WHERE risk_score = %s", 'High' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+            $high_count   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table_name} WHERE risk_score IN ( %s, %s )", 'High', 'Critical' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
             $medium_count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table_name} WHERE risk_score = %s", 'Medium' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
             $total_count  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table_name}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
             
@@ -971,7 +970,7 @@ class Admin {
                 $display_date = gmdate( 'M j', strtotime( "-$i days" ) );
                 $malware_trend['labels'][] = $display_date;
                 
-                $high = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table_name} WHERE DATE(scan_time) = %s AND risk_score = %s", $date, 'High' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+                $high = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table_name} WHERE DATE(scan_time) = %s AND risk_score IN ( %s, %s )", $date, 'High', 'Critical' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
                 $medium = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table_name} WHERE DATE(scan_time) = %s AND risk_score = %s", $date, 'Medium' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
                 
                 $malware_trend['high'][] = $high;

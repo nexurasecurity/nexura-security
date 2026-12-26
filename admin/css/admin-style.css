@@ -88,7 +88,7 @@
 }
 
 .nexura-wrap {
-    margin: -8px -2px 0 -10px;
+    margin: -8px -2px 0 -20px;
     padding: 0;
     background: var(--nexura-bg-primary);
     min-height: calc(100vh - 32px);
@@ -284,7 +284,7 @@
 /* ---------- Status Ribbon ---------- */
 .nexura-status-ribbon {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 18px;
     margin-bottom: 28px;
 }
@@ -421,13 +421,13 @@
 /* ---------- Grid Helpers ---------- */
 .nexura-grid-2 {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
 }
 
 .nexura-grid-3 {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 20px;
 }
 
@@ -521,7 +521,7 @@
 /* ---------- Quick Actions ---------- */
 .nexura-quick-actions {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
 }
 
@@ -784,6 +784,7 @@
 }
 
 /* ---------- Legacy Compatibility for Sub-pages ---------- */
+.nexura-risk-critical,
 .nexura-risk-high {
     color: var(--nexura-red) !important;
     font-weight: 700;
@@ -1577,6 +1578,31 @@ input:disabled ~ .nexura-toggle-slider {
 #wpbody-content>.error:not(.fs-notice):not(.nexura-notice),
 #wpbody-content>.update-nag {
     display: none !important;
+}
+
+/* WordPress uses a smaller side space on phones */
+@media (max-width: 782px) {
+    .nexura-wrap {
+        margin-left: -10px;
+    }
+}
+
+.nexura-metric-body {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Keep the WordPress footer below the page instead of on top of the side menu */
+body[class*="page_nexura"] #wpfooter {
+    position: static;
+}
+
+@media (max-width: 1500px) {
+    .nexura-quick-action {
+        padding: 12px 10px;
+        gap: 8px;
+        font-size: 12px;
+    }
 }
 
 /* Allow our own notices inside the Nexura wrapper */

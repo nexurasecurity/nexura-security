@@ -519,10 +519,13 @@ jQuery(document).ready(function($) {
                     malwareName = 'Community Blocked Signature';
                 }
 
+                // Database findings carry the real option or post name: show it unchanged
+                var isDbItem = String(item.file_path || '').indexOf('db_scan:') === 0;
+
                 // If it looks like a regex code or raw DB string, simplify it
                 if (malwareName.charAt(0) === '/' && malwareName.length > 20) {
                     malwareName = 'Custom Malware Payload';
-                } else if (malwareName.indexOf('_') !== -1) {
+                } else if (!isDbItem && malwareName.indexOf('_') !== -1) {
                     // Convert snake_case to Title Case (e.g., ndsw_js_malware -> Ndsw Js Malware)
                     malwareName = malwareName.split('_').map(function(word) {
                         return word.charAt(0).toUpperCase() + word.slice(1);
@@ -549,7 +552,7 @@ jQuery(document).ready(function($) {
                 // If PRO is not active, provide clean Whitelist action per WP.org Guidelines (no spammy per-row upsell buttons)
                 if (!isPro) {
                     var safeFilePathAttr = $('<div>').text(item.file_path).html();
-                    var actions = '<td><button type="button" class="button button-small nexura-whitelist-file" data-file="' + safeFilePathAttr + '" style="color: #008a20; border-color: #008a20;">Whitelist</button></td>';
+                    var actions = '<td><button type="button" class="button button-small nexura-whitelist-file" data-file="' + safeFilePathAttr + '" data-pattern="' + $('<div>').text(item.pattern || '').html().replace(/"/g, '&quot;') + '" style="color: #008a20; border-color: #008a20;">Whitelist</button></td>';
                     rowData.push(actions);
                 }
 
@@ -1888,35 +1891,6 @@ jQuery(document).ready(function($) {
         });
     });
 
-    // WAF Optimization AJAX
-    $('#nexura-optimize-waf-btn').on('click', function(e) {
-        e.preventDefault();
-        var $btn = $(this);
-        $btn.prop('disabled', true).text('Optimizing WAF...');
-        
-        $.ajax({
-            url: NEXURA_ajax.ajax_url,
-            method: 'POST',
-            data: {
-                action: 'NEXURA_optimize_waf',
-                _ajax_nonce: NEXURA_ajax.nonce
-            },
-            success: function(response) {
-                if (response.success) {
-                    alert('WAF Optimized Successfully! Your site is now protected with Endpoint mode.');
-                    location.reload();
-                } else {
-                    alert('Failed to optimize WAF. Please try again.');
-                    $btn.prop('disabled', false).text('Optimize Firewall');
-                }
-            },
-            error: function() {
-                alert('An error occurred while optimizing the WAF.');
-                $btn.prop('disabled', false).text('Optimize Firewall');
-            }
-        });
-    });
-
     // Initialize 2FA QR Code if element exists
     var qrElement = document.getElementById("nexura-2fa-qr");
     if (qrElement && typeof QRCode !== 'undefined') {
@@ -1929,77 +1903,6 @@ jQuery(document).ready(function($) {
             correctLevel : QRCode.CorrectLevel.H
         });
     }
-
-    // SSL Settings CSR Generation
-    $('#nexura-generate-csr-btn').on('click', function(e) {
-        e.preventDefault();
-        var $btn = $(this);
-        var domain = $('#nexura-ssl-domain').val();
-        var email = $('#nexura-ssl-email').val();
-        var nonce = $btn.data('nonce');
-
-        if ( !domain || !email ) {
-            alert('Please enter both domain and email.');
-            return;
-        }
-
-        $btn.text('Generating...').prop('disabled', true);
-
-        $.post(NEXURA_ajax.ajax_url, {
-            action: 'NEXURA_generate_csr',
-            domain: domain,
-            email: email,
-            _ajax_nonce: nonce
-        }, function(response) {
-            $btn.text('Generate Keys & CSR').prop('disabled', false);
-            if ( response.success ) {
-                $('#nexura-private-key-output').val(response.data.private_key);
-                $('#nexura-csr-output').val(response.data.csr);
-                $('#nexura-csr-results').slideDown();
-            } else {
-                alert('Error: ' + (response.data || 'Failed to generate CSR'));
-            }
-        });
-    });
-
-    // Hardening WAF Toggle
-    $('#nexura-waf-toggle').on('change', function() {
-        var isEnabled = $(this).is(':checked');
-        var action = isEnabled ? 'NEXURA_optimize_waf' : 'NEXURA_disable_waf';
-        var loadingText = isEnabled ? 'Enabling WAF...' : 'Disabling WAF...';
-        
-        var $msg = $('#nexura-waf-status-msg');
-        $msg.html('<div style="color: #3b82f6;">' + loadingText + '</div>');
-        $(this).prop('disabled', true);
-
-        $.ajax({
-            url: NEXURA_ajax.ajax_url,
-            method: 'POST',
-            data: {
-                action: action,
-                _ajax_nonce: NEXURA_ajax.nonce
-            },
-            success: function(response) {
-                if (response.success) {
-                    if (isEnabled) {
-                        $msg.html('<div class="nexura-alert nexura-alert-success" style="padding: 15px; background: #ecfdf5; color: #065f46; border-radius: 6px; border-left: 4px solid #10b981;">Pre-Boot WAF is currently active and protecting your server.</div>');
-                    } else {
-                        $msg.html('<div class="nexura-alert nexura-alert-warning" style="padding: 15px; background: #fffbeb; color: #b45309; border-radius: 6px; border-left: 4px solid #f59e0b;">?????? Pre-Boot WAF is currently disabled. Turn it on to block malicious attacks before WordPress loads.</div>');
-                    }
-                } else {
-                    $msg.html('<div style="color: red;">Error: ' + response.data + '</div>');
-                    $('#nexura-waf-toggle').prop('checked', !isEnabled); // revert
-                }
-            },
-            error: function() {
-                $msg.html('<div style="color: red;">Server error occurred.</div>');
-                $('#nexura-waf-toggle').prop('checked', !isEnabled); // revert
-            },
-            complete: function() {
-                $('#nexura-waf-toggle').prop('disabled', false);
-            }
-        });
-    });
 
     // File Snapshots Rollback
     $('.nexura-rollback-file').not('.in-scanner-table').on('click', function(e) {
@@ -2212,7 +2115,7 @@ jQuery(document).ready(function($) {
         $.ajax({
             url: NEXURA_ajax.rest_url + 'nexura/v1/scan/whitelist',
             method: 'POST',
-            data: { file_path: filePath },
+            data: { file_path: filePath, pattern: btn.attr('data-pattern') || '' },
             beforeSend: function(xhr) { xhr.setRequestHeader('X-WP-Nonce', NEXURA_ajax.nonce); },
             success: function(response) {
                 if (response.success) {

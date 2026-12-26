@@ -3,7 +3,7 @@ Contributors: nexurasecurity, freemius
 Tags: security, malware scanner, malware removal, firewall, two factor authentication
 Requires at least: 5.8
 Tested up to: 7.2
-Stable tag: 1.0.25
+Stable tag: 1.0.26
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -33,7 +33,7 @@ Finds the hidden persistence tricks hackers use to bring malware back after clea
 * **Rogue Drop-ins:** Inspects `advanced-cache.php`, `db.php`, and `object-cache.php` for malicious hijackers.
 * **Uploads Directory PHP Execution:** Detects and flags unauthorized executable PHP scripts hidden inside media folders.
 * **Malicious WP-Cron Persistence:** Dynamically inspects scheduled cron tasks and callbacks to identify hidden persistence triggers.
-* **Database Options Injections:** Scans `wp_options` for base64 payloads, rogue admin creation scripts, and cron injection strings.
+* **Database Options & Triggers:** Finds payloads in `wp_options` and MySQL triggers that bring malware back after cleaning.
 * **Configuration File Tampering:** Audits `.htaccess`, `.user.ini`, and `wp-config.php` for unauthorized directives, auto-prepend injections, or malicious redirects.
 * **Interactive Attack Vector Graph:** Visualizes how malware connects across your filesystem and database so you can eliminate it at the root.
 
@@ -44,7 +44,8 @@ Finds the hidden persistence tricks hackers use to bring malware back after clea
 
 **🔥 Web Application Firewall (WAF)**
 * Intercepts and blocks OWASP Top 10 web vulnerabilities before WordPress boots, including SQL Injection (SQLi), Cross-Site Scripting (XSS), Remote File Inclusion (RFI), and Local File Inclusion (LFI).
-* Loads via `auto_prepend_file` for early-stage protection before malicious requests can touch your database.
+* Loads via `auto_prepend_file`, or from the plugin when your server does not support that.
+* **Automated and AI attack defense:** recognizes known attack tools such as ARTEX, and pauses visitors that rapidly probe for secret files or try many attack variations.
 * Learning mode lets you test the rules safely before blocking; optional Global Threat Intelligence shares and receives attacker IP reputation.
 
 **🔐 Two-Factor Authentication (2FA) & Login Security**
@@ -63,9 +64,9 @@ Finds the hidden persistence tricks hackers use to bring malware back after clea
 * Eliminates the risk of password theft, keystroke loggers, and credential stuffing attacks entirely.
 
 **🚫 Brute-Force Attack Protection & IP Lockout**
-* Stops automated botnets and password-guessing attacks with intelligent IP lockout.
+* Stops password-guessing with IP lockout, including attacks on one account from many addresses.
 * Customizable failed login thresholds, lockout durations, and IP whitelisting/blacklisting.
-* Real-time blocked IP table (country shown when your site is behind Cloudflare or your host provides GeoIP).
+* Blocked IP table with one-click unblock.
 * Works correctly behind Cloudflare and same-server reverse proxies (nginx, Varnish, LiteSpeed), so one attacker can never lock out everyone.
 
 **🔑 Pwned Password Checker (HaveIBeenPwned Integration)**
@@ -107,7 +108,7 @@ Finds the hidden persistence tricks hackers use to bring malware back after clea
   * Block REST API username enumeration (`/wp-json/wp/v2/users`).
 
 **⚠️ Automated Security Alert Emails**
-* Receive beautifully formatted HTML security alerts when malware or unauthorized file changes are detected.
+* Receive clear email alerts when malware or unauthorized file changes are detected.
 * Built-in Anti-Email-Storm protection and hourly rate limiting prevents inbox spam during bot attacks.
 
 ---
@@ -196,7 +197,7 @@ Visitor and attacker countries are read only from Cloudflare (when your site rea
 
 **10. External AI Services (Pro Only)**
 *Used for:* Analyzing potentially malicious files and auto-generating cleaned code via AI (OpenAI, Anthropic, Google Gemini, or Cloudflare AI).
-*Data sent:* When AI analysis is enabled, selected/redacted file content and site URL may be sent to the selected AI provider.
+*Data sent:* When AI analysis is enabled, selected/redacted file content and site URL may be sent to the selected AI provider. AI chat: your question, security score, settings and finding counts.
 *When:* Only when you explicitly configure an AI provider and click "Fix with AI" during a malware scan.
 *Retention:* Depends on your chosen AI provider and your API key configuration (enterprise API endpoints typically do not train on user data).
 *Links:* [OpenAI Privacy](https://openai.com/policies/privacy-policy) | [Anthropic Privacy](https://www.anthropic.com/legal/privacy) | [Google Privacy](https://policies.google.com/privacy) | [Cloudflare Privacy](https://www.cloudflare.com/privacypolicy/)
@@ -301,6 +302,9 @@ If you see "This site may be hacked" next to your domain in Google Search result
 = Does Nexura Security protect against PHP 7 and PHP 8 exploits (like CVE-2024-4577)? =
 Yes. Nexura Security includes real-time vulnerability checks for PHP versions and its Pre-Boot WAF blocks CGI argument injection and remote code execution payloads (including CVE-2024-4577 and TellYouThePass/Kinsing botnet exploit signatures) before requests reach WordPress core.
 
+= Can it protect my site from AI hacking tools such as ARTEX? =
+It makes such attacks much harder, but no plugin can promise 100% protection. The firewall refuses known ARTEX tool names and common SQL injection, web shell and code injection requests, and pauses visitors that quickly probe your site. Login protection, 2FA and passkeys stop password attacks, and the scanner finds planted files and database triggers. These tools mostly break in through outdated plugins and weak passwords, so please also update everything quickly, delete plugins you do not use, and turn on 2FA or a passkey for every administrator.
+
 = Does Nexura Security cause false positives on third-party plugins? =
 No. In version 1.0.23, Nexura Security features an intelligent context-aware safe vendor filter for popular frameworks and packages (including Freemius SDK, Composer, Elementor, and WooCommerce). It scans and protects files without generating false alarms on standard development packages.
 
@@ -341,16 +345,42 @@ Yes. There are no restrictions on the number of sites you can protect with the f
 
 == Screenshots ==
 
-1. **Security Dashboard** — Your complete security overview at a glance: real-time security score, total issues detected, files scanned, and high-risk threats in a clean, modern interface.
-2. **Malware Scanner** — Deep heuristic scanner detecting suspicious files across your entire WordPress installation with severity ratings and one-click removal.
-3. **Security Hardening** — One-click hardening options to lock down your WordPress site in seconds against common attack vectors.
-4. **Two-Factor Authentication** — Full-screen QR code setup for Google Authenticator, Authy, and any TOTP-compatible app.
-5. **Login Protection** — Brute-force protection settings with configurable lockout rules, IP whitelisting, and real-time blocked IP table.
-6. **Security Alert Email** — Branded HTML security alert email sent automatically when threats are detected, with a direct link to the admin dashboard.
+1. **Security Dashboard** — Security score, detected issues, scanned files, quick actions and risk trends at a glance.
+2. **Issues Detected** — Every finding with its exact file or database location, line number and severity.
+3. **Reinfection Guard** — Finds the hidden files, scheduled tasks and database triggers that bring malware back, and shows how they are connected.
+4. **Two-Factor Authentication & Passkeys** — Set up an authenticator app with a QR code, or sign in with a fingerprint, face or security key.
+5. **Login & Firewall Blocks** — See which addresses are locked out or blocked by the firewall and unblock them with one click.
+6. **Security Hardening** — Lock down WordPress with simple switches and check folder permissions.
+7. **Malware Scanner** — Scan WordPress core, plugins, themes, uploads and the database for malware.
+8. **Settings** — Choose how the firewall works: protecting, learning or off, and set the limits for sign-in attempts.
 
 ---
 
 == Changelog ==
+
+= 1.0.26 =
+* **Scanner accuracy:** Removed false alarms on Nexura's own data and firewall files, firewall loaders of other known security plugins, `.htaccess` backups, WordPress and Elementor caches with YouTube videos, files of other apps on the same hosting, and files that contain only `exit`. Old false alarms are removed automatically after the update.
+* **Scanner security:** A firewall loader is now trusted only when its complete code is verified. Before, code added to such a file could be missed.
+* **New:** The malware scan reports MySQL triggers that change users, settings or content, and database logs written inside the website. Harmless triggers of other plugins are shown as "review" only.
+* **New:** Defense against automated and AI attack tools (such as ARTEX): known tool names, SQL that writes files, creates triggers or adds users, rapid probing for secret or missing files, and repeated attack variations. Real search engines are verified and never stopped by the probing check.
+* **New:** Protection against password attacks on one account from many IP addresses. The account is never locked, and addresses its owner already used keep the normal limit.
+* **New:** Login Security shows the addresses blocked by the firewall, with an Unblock button.
+* **Critical Fix:** On new installations, and on servers that ignore `auto_prepend_file`, the firewall was shown as active but did not run until the settings were saved. It now starts from the plugin in these cases.
+* **Critical Fix (Pro):** Clean and Clean All check every finding again first, never delete core, configuration or merely unusual files, and keep a snapshot. Deleted files can now be restored.
+* **Fix (Pro):** Database cleaning now really cleans the reported item and keeps an undo copy. Normal posts with videos or embeds are no longer changed to drafts.
+* **Fix:** Reinfection Guard no longer shows "Critical" because of scheduled tasks left behind by removed plugins, and several harmless findings no longer add up to a high score.
+* **Fix:** The dashboard now counts critical findings together with high-risk findings, and cards no longer run off the screen on smaller laptops.
+* **Fix:** Folder permissions are no longer called insecure on Windows servers, and deleting all plugin data on uninstall now also removes login data stored with user accounts.
+* **Critical Fix (Pro):** Customers and members whose user name contains words such as "test" or "admin" are no longer blocked after registration; affected accounts are released automatically. Unapproved administrator accounts now send an alert and can be approved or deleted under Database IDS.
+* **Critical Fix:** Administrators promoted on the Users page, or present after moving or restoring a site, are no longer demoted by the hidden administrator check.
+* **Changed (Pro):** The SSL generator only created self-signed test certificates and was removed. The SSL page now shows the real certificate of your site and sends an alert 14 days before it expires.
+* **Fix (Pro):** WAF Analytics now shows real blocked requests, countries and recent attacks. Placeholder numbers and the simulated CPU chart of the malware scan were removed.
+* **Fix (Pro):** Privacy & Data now works: shortened IP addresses in logs, log retention, personal data export and erasure, and deleting all logs.
+* **Fix (Pro):** The AI chat now knows your security score, settings and number of findings, so its answers fit your site.
+* **Fix:** The "Restrict REST API" hardening option now works. Shops, forms and embeds stay available to visitors.
+* **Fix:** The whitelist now works on Windows servers and symlinked folders, and for database items.
+* **Fix:** Behind a proxy or CDN that is not configured, one attacker can no longer get all visitors banned.
+* **Fix:** The lockout message shows the real lockout time. SEO and search crawlers (Ahrefs, Semrush, Baidu, Petal and others) are no longer treated as attackers.
 
 = 1.0.25 =
 * **New:** Passkey login (WebAuthn / FIDO2). Users can add passkeys (fingerprint, face, screen lock or security key) on the Nexura 2FA page and sign in with "Log in with a passkey" on the login page. A passkey also satisfies 2FA. Free, verified on your own server.
@@ -582,6 +612,9 @@ Yes. There are no restrictions on the number of sites you can protect with the f
 ---
 
 == Upgrade Notice ==
+
+= 1.0.26 =
+Important update: removes false malware alarms, makes Clean All safe, starts the firewall on sites where it did not run, and adds defense against automated and AI attack tools such as ARTEX. Recommended for all users.
 
 = 1.0.25 =
 Adds passkey login. Important security update: closes a 2FA bypass via XML-RPC, fixes visitor IP detection behind proxies and login lockout length, improves the malware scanner and firewall, and makes Pro licenses, trials, AI repair and backups reliable. Recommended for all users.

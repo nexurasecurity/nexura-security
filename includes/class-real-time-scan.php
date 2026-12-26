@@ -103,6 +103,7 @@ class Real_Time_Scan {
         // Skip transient options, cron, rewrite rules, active plugins, etc.
         $ignore_prefixes = [
             '_transient_',
+            '_site_transient_',
             'transient_',
             'cron',
             'action_scheduler_',
@@ -151,6 +152,21 @@ class Real_Time_Scan {
      * Helper to scan a raw string using the Scanner's patterns.
      */
     private function scan_string( $content ) {
+        $found = Content_Inspector::inspect( $content );
+        if ( $found && 'High' === $found['severity'] ) {
+            return [ [
+                'pattern'     => $found['check'],
+                'risk'        => 'High',
+                'description' => 'Dangerous code found in the database (' . $found['check'] . ').',
+                'confidence'  => 90,
+                'line_number' => 0
+            ] ];
+        }
+        // The file signatures only make sense for PHP code, not for ordinary text.
+        if ( false === stripos( (string) $content, '<?php' ) ) {
+            return [];
+        }
+
         $signatures = new Malware_Signatures();
         $patterns = $signatures->get_malware_patterns();
         $findings = [];

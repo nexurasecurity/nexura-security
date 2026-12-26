@@ -45,7 +45,7 @@ if ( ! defined( 'ABSPATH' ) ) {
             <?php
             printf(
                 /* translators: 1: from, 2: to, 3: total */
-                esc_html__( 'Showing %1$s\xe2\x80\x93%2$s of %3$s entries', 'nexura-security' ),
+                esc_html__( 'Showing %1$s–%2$s of %3$s entries', 'nexura-security' ),
                 '<strong>' . esc_html( number_format_i18n( $from ) ) . '</strong>',
                 '<strong>' . esc_html( number_format_i18n( $to ) ) . '</strong>',
                 '<strong>' . esc_html( number_format_i18n( $total_items ) ) . '</strong>'

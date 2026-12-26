@@ -107,7 +107,7 @@ class Audit_Logger {
                 'event_type' => $event_type,
                 'severity'   => $severity,
                 'message'    => $message,
-                'ip_address' => $this->get_client_ip(),
+                'ip_address' => apply_filters( 'nexura_log_ip', $this->get_client_ip() ),
                 'timestamp'  => current_time( 'mysql' )
             ],
             [

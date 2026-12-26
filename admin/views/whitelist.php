@@ -35,7 +35,7 @@ if ( ! is_array( $whitelisted_files ) ) {
                 <tbody>
                     <?php foreach ( $whitelisted_files as $file_path ) : ?>
                         <tr>
-                            <td><code><?php echo esc_html( $file_path ); ?></code></td>
+                            <td><code><?php echo esc_html( 0 === strpos( (string) $file_path, 'db_item:' ) ? __( 'Database', 'nexura-security' ) . ': ' . substr( $file_path, 8 ) : $file_path ); ?></code></td>
                             <td style="text-align: right;">
                                 <button type="button" class="button button-small nexura-unwhitelist-file" data-file="<?php echo esc_attr( $file_path ); ?>" style="color: #d63638; border-color: #d63638;">
                                     <?php esc_html_e( 'Remove', 'nexura-security' ); ?>

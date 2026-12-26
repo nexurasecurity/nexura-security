@@ -14,6 +14,9 @@ if ( isset( $_POST['unblock_ip'] ) && isset( $_POST['_wpnonce'] ) && \Nexura_Sec
         delete_transient( 'NEXURA_login_attempts_' . $ip_to_unblock );
         delete_transient( 'NEXURA_lockout_expiry_' . $ip_to_unblock );
         delete_transient( 'NEXURA_lockout_data_' . $ip_to_unblock );
+        if ( method_exists( '\NEXURA_Endpoint_WAF', 'unblock_ip' ) ) {
+            \NEXURA_Endpoint_WAF::unblock_ip( $ip_to_unblock );
+        }
         
         echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'IP address successfully unblocked.', 'nexura-security' ) . '</p></div>';
     }
@@ -102,6 +105,44 @@ if ( $results ) {
                     </tr>
                 <?php endforeach; ?>
             <?php endif; ?>
+        </tbody>
+    </table>
+</div>
+
+<?php $firewall_blocks = method_exists( '\NEXURA_Endpoint_WAF', 'get_blocked_ips' ) ? \NEXURA_Endpoint_WAF::get_blocked_ips() : []; ?>
+<div class="nexura-settings-section" style="margin-top: 30px;">
+    <h3><?php esc_html_e( 'Addresses Blocked by the Firewall', 'nexura-security' ); ?></h3>
+    <p><?php esc_html_e( 'Visitors that sent attacks or probed the site for weak spots. Every block ends by itself: after 15 minutes for probing, after 30 days for repeated attacks.', 'nexura-security' ); ?></p>
+
+    <table class="wp-list-table widefat fixed striped" style="margin-top: 15px;">
+        <thead>
+            <tr>
+                <th><?php esc_html_e( 'IP Address', 'nexura-security' ); ?></th>
+                <th><?php esc_html_e( 'Reason', 'nexura-security' ); ?></th>
+                <th><?php esc_html_e( 'Time Remaining', 'nexura-security' ); ?></th>
+                <th><?php esc_html_e( 'Actions', 'nexura-security' ); ?></th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php if ( empty( $firewall_blocks ) ) : ?>
+                <tr>
+                    <td colspan="4"><?php esc_html_e( 'The firewall is not blocking any address right now.', 'nexura-security' ); ?></td>
+                </tr>
+            <?php endif; ?>
+            <?php foreach ( $firewall_blocks as $blocked_ip => $block ) : ?>
+                <tr>
+                    <td><strong><?php echo esc_html( $blocked_ip ); ?></strong></td>
+                    <td><?php echo esc_html( $block['reason'] ); ?></td>
+                    <td><?php echo esc_html( human_time_diff( time(), $block['until'] ) ); ?></td>
+                    <td>
+                        <form method="post" style="display:inline-block;">
+                            <?php wp_nonce_field( 'nexura_unblock_ip' ); ?>
+                            <input type="hidden" name="unblock_ip" value="<?php echo esc_attr( $blocked_ip ); ?>">
+                            <button type="submit" class="button button-small button-primary"><?php esc_html_e( 'Unblock IP', 'nexura-security' ); ?></button>
+                        </form>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
         </tbody>
     </table>
 </div>

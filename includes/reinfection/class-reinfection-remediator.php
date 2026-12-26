@@ -181,17 +181,8 @@ class Reinfection_Remediator {
         }
 
         $content = file_get_contents( $real_path );
-        // Remove malicious auto_prepend_file directives while preserving Nexura's own WAF bootstrap
-        $clean_content = preg_replace_callback(
-            '/^(?:php_value\s+auto_prepend_file\s+[^\r\n]+|auto_prepend_file\s*=\s*[^\r\n]+)$/im',
-            function ( $matches ) {
-                if ( stripos( $matches[0], 'nexura-waf' ) !== false ) {
-                    return $matches[0];
-                }
-                return '';
-            },
-            $content
-        );
+        // Remove unverified auto_prepend/append lines. The loader of a real firewall stays.
+        $clean_content = File_Verifier::strip_unsafe_prepends( $content );
 
         if ( $content !== $clean_content ) {
             if ( file_put_contents( $real_path, $clean_content ) !== false ) { // phpcs:ignore WordPress.WP.AlternativeFunctions

@@ -151,6 +151,26 @@ class Reinfection_Engine {
     }
 
     /**
+     * Apply the current rules to a report saved by an older version: scheduled tasks left behind by
+     * removed plugins used to add up to a "Critical" result although nothing runs for them.
+     */
+    public static function rescore_saved_result() {
+        $report = get_option( self::RESULT_OPTION, false );
+        if ( ! is_array( $report ) || empty( $report['evidence'] ) || ! is_array( $report['evidence'] ) ) {
+            return;
+        }
+        foreach ( $report['evidence'] as $i => $item ) {
+            if ( 'wp_cron' === ( $item['type'] ?? '' ) && 0 === strpos( (string) ( $item['evidence'] ?? '' ), 'Orphaned WP-Cron hook' ) ) {
+                $report['evidence'][ $i ]['risk']     = 10;
+                $report['evidence'][ $i ]['evidence'] = "Leftover WP-Cron hook '{$item['hook']}' detected. It was left by a plugin or theme that is no longer active. No code runs for it, so it is harmless.";
+            }
+        }
+        $risk  = ( new Reinfection_Risk() )->calculate_risk( $report['evidence'] );
+        $graph = ( new Reinfection_Relationship() )->build_relationship( $report['target_file'] ?? '', $report['evidence'] );
+        update_option( self::RESULT_OPTION, ( new Reinfection_Report() )->generate_report( $report['target_file'] ?? '', $report['evidence'], $graph, $risk ), false );
+    }
+
+    /**
      * Get the latest investigation result.
      *
      * @return array|false

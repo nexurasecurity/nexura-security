@@ -60,6 +60,9 @@ class NEXURA_Endpoint_WAF {
         if ( $this->is_ip_banned( $ip ) ) {
             $this->fast_block( 'Permanently Banned (Repeat Offender)', $ip, 403, 0, $waf_mode );
         }
+        if ( self::is_temp_blocked( $ip ) ) {
+            $this->fast_block( 'Temporarily Blocked (Automated Attack)', $ip, 403, 0, $waf_mode );
+        }
 
         // 2. Rate Limiting Check
         if ( $this->check_rate_limit( $ip ) ) {
@@ -203,9 +206,10 @@ class NEXURA_Endpoint_WAF {
             // Only include bots that are unambiguously malicious or never used by
             // legitimate services. curl/wget/python-requests are intentionally
             // excluded because they are widely used by uptime monitors, CI/CD
-            // pipelines, and API clients — blocking them causes false positives.
-            $bad_bots = ['ahrefsbot', 'semrushbot', 'mj12bot', 'dotbot', 'petalbot',
-                         'baiduspider', 'libwww-perl', 'nmap', 'sqlmap', 'zmeu',
+            // pipelines, and API clients — blocking them causes false positives. Search engines and
+            // SEO crawlers (Baidu, Petal, Ahrefs, Semrush ...) are not attackers; robots.txt is the
+            // place to refuse those.
+            $bad_bots = ['libwww-perl', 'nmap', 'sqlmap', 'zmeu',
                          'masscan', 'zgrab', 'nikto', 'dirbuster', 'nuclei'];
             foreach ( $bad_bots as $bot ) {
                 if ( strpos( $lower_ua, $bot ) !== false ) {
@@ -214,6 +218,16 @@ class NEXURA_Endpoint_WAF {
                     break;
                 }
             }
+        }
+
+        // AI attack agents (ARTEX and its copies) and their web shells. Matched by the exact names the
+        // tools send, never by the bare word, which is also an ordinary company and product name.
+        $is_attack_tool = isset( $_SERVER['HTTP_X_ARTX_KEY'] );
+        if ( ! $is_attack_tool && $enable_bots ) {
+            $is_attack_tool = (bool) preg_match(
+                '~\bartex-(?:pentest|readonly|audit|verify|worker|spawn|enrich|auth|i\d)|\bartexverify/|\bantifox-(?:enrich|selfupdate)|\(spa-api-recon\)|artex-authorized-pentest|^mozilla/5\.0 \(?artex\)?$~i',
+                $user_agent
+            );
         }
 
         // Gather payloads safely
@@ -277,6 +291,10 @@ class NEXURA_Endpoint_WAF {
             'SQLi Comment Injection'     => ['score' => 35, 'pattern' => '/(\/\*!\d*.*?\*\/|[\'"]\s*\)*\s*--[\s-]*$|;\s*--[\s-]*$)/i'],
 
             'Command Injection'          => ['score' => 45, 'pattern' => '/(?:\bexec\s+xp_cmdshell\b|;\s*wget\b|;\s*curl\b|;\s*system\s*\(|(?:\|\||&&|[;|`])\s*(?:cat\s+\/etc\/|wget\s+|curl\s+|nc\s+-|ncat\s|bash\s+-|sh\s+-c|\/bin\/(?:ba)?sh\b|chmod\s+[0-7]{3}|whoami\b|uname\s+-a|id\s*(?:;|$))|\$\(\s*(?:curl|wget|cat|id|whoami|bash|sh|nc)\b|`\s*(?:id|whoami|uname|cat\s|curl\s|wget\s))/i'],
+            // Writing files through SQL, planting a trigger that brings malware back after cleaning,
+            // or adding users and settings directly.
+            'SQLi Persistence'           => ['score' => 50, 'pattern' => '/\binto\s+(?:out|dump)file\s*[\'"]|\bload_file\s*\(\s*(?:[\'"]|0x)|\bcreate\s+(?:definer\s*=\s*\S+\s+)?trigger\b[\s\S]{1,120}?\b(?:before|after)\s+(?:insert|update|delete)\s+on\b|\bset\s+global\s+general_log|\binsert\s+into\s+`?\w*(?:users|usermeta|options)`?\s*\([^)]{3,200}\)\s*(?:values|select)\b/i'],
+            'AI Attack Tool Marker'      => ['score' => 40, 'pattern' => '/\b(?:ARTEX_WRITE_PROBE|ARTX_PERSIST_OK|artex_control_marker_\w+|ARTEX-PROBE-\d{4})\b/i'],
             'PHP Code Execution Payload' => ['score' => 50, 'pattern' => '/(?:eval\s*\(\s*base64_decode|gzinflate\s*\(\s*base64_decode|passthru\s*\(|shell_exec\s*\()/i'],
             'Path Traversal Probe'       => ['score' => 35, 'pattern' => '/(?:\.\.\/|\.\.\\\|\%2e\%2e\%2f|etc\/passwd|win\.ini|wp-config\.php)/i'],
             'Known Vulnerability Exploit' => ['score' => 50, 'pattern' => '/(?:<!ENTITY\s+|SYSTEM\s+[\'"]file:|wp2shell|wp-includes\/wp-vcd|class-wp-vcd|auto-created-admin)/i'],
@@ -288,6 +306,10 @@ class NEXURA_Endpoint_WAF {
         ];
 
         $triggered_signals = [];
+        if ( $is_attack_tool ) {
+            $triggered_signals['AI Attack Tool'] = 50;
+            $risk_score += 50;
+        }
 
         // Admin Content Exemption Context (Gutenberg / Post editing for verified admins).
         //
@@ -352,7 +374,8 @@ class NEXURA_Endpoint_WAF {
             'Known Vulnerability Exploit', 'PHP Code Execution Payload',
             'Remote File Inclusion',       'Command Injection',
             'SQLi UNION SELECT',           'Log4Shell / JNDI Injection',
-            'PHP Stream Wrapper Abuse',
+            'PHP Stream Wrapper Abuse',    'SQLi Persistence',
+            'AI Attack Tool',
         ];
         foreach ( $critical_signals as $sig ) {
             if ( isset( $triggered_signals[ $sig ] ) ) {
@@ -368,6 +391,7 @@ class NEXURA_Endpoint_WAF {
             'SQLi Boolean Tautology',       'SQLi Functions & Schema',
             'SQLi Comment Injection',       'Path Traversal Probe',
             'Hex/Base64 Obfuscation',       'PHP Object Injection',
+            'AI Attack Tool Marker',
         ];
         foreach ( $serious_signals as $sig ) {
             if ( isset( $triggered_signals[ $sig ] ) ) {
@@ -422,6 +446,7 @@ class NEXURA_Endpoint_WAF {
             }
             
             $this->log_attack( "Soft Block: $reason", $ip );
+            $this->count_blocked_attempt( $ip );
             header( 'HTTP/1.1 403 Forbidden' );
             header( 'Status: 403 Forbidden' );
             header( 'Cache-Control: no-store, no-cache, must-revalidate' );
@@ -496,6 +521,12 @@ class NEXURA_Endpoint_WAF {
      * write still prevents the most common corruption scenario.
      */
     private function apply_strikes( $ip, $strike_count = 1 ) {
+        // Behind a proxy we do not know, every visitor has the proxy's address. The request itself
+        // is still blocked, but a ban would lock everyone out, the owner included.
+        if ( self::is_behind_unknown_proxy( $ip ) ) {
+            return;
+        }
+
         $strikes_file = NEXURA_WAF_LOG_DIR . '/strikes.json';
         $tmp_file     = $strikes_file . '.tmp.' . getmypid();
 
@@ -559,6 +590,172 @@ class NEXURA_Endpoint_WAF {
         }
     }
 
+    /**
+     * An attack agent tries one variation after another. Ten different blocked requests within five
+     * minutes stop the visitor for a while. Repeating the same form does not count twice, and people
+     * who are signed in (page builders can trip a rule) are never stopped this way.
+     */
+    private function count_blocked_attempt( $ip ) {
+        foreach ( array_keys( $_COOKIE ) as $name ) {
+            if ( 0 === strpos( (string) $name, 'wordpress_logged_in_' ) ) {
+                return;
+            }
+        }
+        $body = (string) @file_get_contents( 'php://input', false, null, 0, 32768 );
+        $key  = ( $_SERVER['REQUEST_URI'] ?? '' ) . '|' . $body . '|' . json_encode( $_POST ); // phpcs:ignore WordPress.Security.NonceVerification
+        if ( self::record_suspicion( $ip, $key, 6 ) ) {
+            self::add_temp_block( $ip, 'Many different attack attempts' );
+        }
+    }
+
+    /** Points within SUSPICION_WINDOW seconds that lead to a temporary block. */
+    const SUSPICION_LIMIT  = 60;
+    const SUSPICION_WINDOW = 300;
+    const TEMP_BLOCK_TIME  = 900;
+
+    /**
+     * Small data files. They start with "exit", so their content is never shown on any web server.
+     */
+    private static function read_data( $name ) {
+        $raw = @file_get_contents( NEXURA_WAF_LOG_DIR . '/' . $name . '.php' );
+        $pos = is_string( $raw ) ? strpos( $raw, "\n" ) : false;
+        $data = false === $pos ? null : json_decode( substr( $raw, $pos + 1 ), true );
+        return is_array( $data ) ? $data : [];
+    }
+
+    private static function write_data( $name, $data ) {
+        if ( ! is_dir( NEXURA_WAF_LOG_DIR ) ) {
+            return false;
+        }
+        $file = NEXURA_WAF_LOG_DIR . '/' . $name . '.php';
+        $tmp  = $file . '.' . getmypid() . '.tmp';
+        if ( @file_put_contents( $tmp, "<?php exit; ?>\n" . json_encode( $data ), LOCK_EX ) === false ) {
+            return false;
+        }
+        if ( ! @rename( $tmp, $file ) ) {
+            @unlink( $tmp );
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Count a suspicious request. Each different request counts once.
+     *
+     * @return bool True when the visitor has reached the limit.
+     */
+    public static function record_suspicion( $ip, $key, $points ) {
+        if ( ! filter_var( $ip, FILTER_VALIDATE_IP ) || in_array( $ip, [ '127.0.0.1', '::1', $_SERVER['SERVER_ADDR'] ?? '' ], true ) ) {
+            return false;
+        }
+        $now  = time();
+        $data = self::read_data( 'probes' );
+        foreach ( $data as $k => $row ) {
+            if ( ! isset( $row['start'] ) || $now - $row['start'] > self::SUSPICION_WINDOW ) {
+                unset( $data[ $k ] );
+            }
+        }
+        $row  = $data[ $ip ] ?? [ 'start' => $now, 'score' => 0, 'seen' => [] ];
+        $hash = substr( md5( $key ), 0, 8 );
+        if ( ! in_array( $hash, $row['seen'], true ) ) {
+            $row['seen'][] = $hash;
+            $row['score'] += (int) $points;
+        }
+        $reached = $row['score'] >= self::SUSPICION_LIMIT;
+        if ( $reached ) {
+            unset( $data[ $ip ] );
+        } else {
+            $data[ $ip ] = $row;
+        }
+        if ( count( $data ) > 500 ) {
+            $data = array_slice( $data, -500, null, true );
+        }
+        self::write_data( 'probes', $data );
+        return $reached;
+    }
+
+    /**
+     * Stop a visitor for TEMP_BLOCK_TIME seconds. The block ends by itself.
+     */
+    public static function add_temp_block( $ip, $reason ) {
+        if ( self::is_behind_unknown_proxy( $ip ) ) {
+            return false;
+        }
+        $now    = time();
+        $blocks = array_filter( self::read_data( 'temp-blocks' ), function ( $b ) use ( $now ) {
+            return isset( $b['until'] ) && $b['until'] > $now;
+        } );
+        $blocks[ $ip ] = [ 'until' => $now + self::TEMP_BLOCK_TIME, 'reason' => $reason ];
+        return self::write_data( 'temp-blocks', array_slice( $blocks, -1000, null, true ) );
+    }
+
+    private static function is_temp_blocked( $ip ) {
+        $blocks = self::read_data( 'temp-blocks' );
+        return isset( $blocks[ $ip ]['until'] ) && $blocks[ $ip ]['until'] > time();
+    }
+
+    /**
+     * True when the request was forwarded by a proxy or CDN that is not configured as trusted.
+     */
+    public static function is_behind_unknown_proxy( $ip ) {
+        if ( $ip !== trim( $_SERVER['REMOTE_ADDR'] ?? '' ) ) {
+            return false; // The real address was already read from a trusted proxy.
+        }
+        foreach ( [ 'HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP', 'HTTP_X_SUCURI_CLIENTIP', 'HTTP_TRUE_CLIENT_IP', 'HTTP_FASTLY_CLIENT_IP' ] as $header ) {
+            foreach ( explode( ',', (string) ( $_SERVER[ $header ] ?? '' ) ) as $hop ) {
+                $hop = trim( $hop );
+                if ( $hop !== $ip && filter_var( $hop, FILTER_VALIDATE_IP ) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Every address the firewall is refusing now: ip => [ until, reason ].
+     */
+    public static function get_blocked_ips() {
+        $list = [];
+        $now  = time();
+        $bans = json_decode( (string) @file_get_contents( NEXURA_WAF_LOG_DIR . '/banned_ips.json' ), true );
+        foreach ( is_array( $bans ) ? $bans : [] as $ip => $since ) {
+            if ( (int) $since + 2592000 > $now ) {
+                $list[ $ip ] = [ 'until' => (int) $since + 2592000, 'reason' => 'Repeated attacks' ];
+            }
+        }
+        foreach ( self::read_data( 'temp-blocks' ) as $ip => $block ) {
+            if ( ! isset( $list[ $ip ] ) && isset( $block['until'] ) && $block['until'] > $now ) {
+                $list[ $ip ] = $block;
+            }
+        }
+        return $list;
+    }
+
+    /**
+     * Let an address in again.
+     */
+    public static function unblock_ip( $ip ) {
+        foreach ( [ 'temp-blocks', 'probes' ] as $name ) {
+            $data = self::read_data( $name );
+            if ( isset( $data[ $ip ] ) ) {
+                unset( $data[ $ip ] );
+                self::write_data( $name, $data );
+            }
+        }
+        foreach ( [ 'banned_ips', 'strikes' ] as $name ) {
+            $file = NEXURA_WAF_LOG_DIR . '/' . $name . '.json';
+            $data = json_decode( (string) @file_get_contents( $file ), true );
+            if ( is_array( $data ) && isset( $data[ $ip ] ) ) {
+                unset( $data[ $ip ] );
+                @file_put_contents( $file, json_encode( $data ), LOCK_EX );
+            }
+        }
+        if ( function_exists( 'apcu_delete' ) ) {
+            apcu_delete( 'nexura_banned_ips' );
+        }
+    }
+
     private function log_attack( $reason, $ip ) {
         // Delegate to WordPress DB Logger if available
         if ( class_exists( '\\Nexura_Security\\Attack_Logger' ) ) {
@@ -614,6 +811,28 @@ class NEXURA_Endpoint_WAF {
         ];
         
         @file_put_contents( $file, json_encode( $attacks ), LOCK_EX );
+
+        if ( strpos( $reason, 'Monitor:' ) !== 0 && strpos( $reason, '[Learning]' ) !== 0 ) {
+            $this->count_block( $country );
+        }
+    }
+
+    /**
+     * Blocked requests per day and country, for WAF Analytics. Keeps 30 days, no addresses.
+     */
+    private function count_block( $country ) {
+        $file  = NEXURA_WAF_LOG_DIR . '/waf_daily_stats.json';
+        $stats = json_decode( (string) @file_get_contents( $file ), true );
+        $stats = is_array( $stats ) ? $stats : [];
+        $day   = gmdate( 'Y-m-d' );
+        $row   = $stats[ $day ] ?? [ 'total' => 0, 'countries' => [] ];
+
+        $row['total']++;
+        $row['countries'][ $country ] = ( $row['countries'][ $country ] ?? 0 ) + 1;
+        $stats[ $day ]                = $row;
+
+        krsort( $stats );
+        @file_put_contents( $file, json_encode( array_slice( $stats, 0, 30, true ) ), LOCK_EX );
     }
 
     /**
@@ -873,4 +1092,7 @@ if ( ! function_exists( 'nexura_run_endpoint_waf' ) ) {
         }
     }
 }
-nexura_run_endpoint_waf();
+// The plugin loads this file without running it when a trusted editor is signed in.
+if ( ! defined( 'NEXURA_WAF_LOAD_ONLY' ) ) {
+    nexura_run_endpoint_waf();
+}

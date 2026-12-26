@@ -26,14 +26,18 @@ class Reinfection_Risk {
             ];
         }
 
-        $total_score = 0;
+        // The worst finding decides. Several harmless findings never add up to a serious one;
+        // each further serious finding raises the score a little.
+        $worst   = 0;
+        $serious = 0;
         foreach ( $evidence as $item ) {
             $score = isset( $item['risk'] ) ? (int) $item['risk'] : 50;
-            $total_score += $score;
+            $worst = max( $worst, $score );
+            if ( $score >= 60 ) {
+                $serious++;
+            }
         }
-
-        // Cap at 100
-        $final_score = min( 100, $total_score );
+        $final_score = min( 100, $worst + 5 * max( 0, $serious - 1 ) );
 
         $level = 'Low';
         if ( $final_score >= 85 ) {

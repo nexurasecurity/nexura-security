@@ -69,7 +69,7 @@ class Persistence_Detector {
             $is_malicious = false;
             $malware_reason = '';
 
-            if ( preg_match( '/\b(eval|assert|passthru|shell_exec|system|exec)\s*\(/i', $content ) ) {
+            if ( preg_match( '/(?<!->)(?<!::)(?<!function )\b(eval|assert|passthru|shell_exec|system|exec)\s*\(/i', $content ) ) {
                 $is_malicious   = true;
                 $malware_reason = 'Direct code execution function (eval/system/exec) detected.';
             } elseif ( preg_match( '/base64_decode\s*\(\s*[\'"][A-Za-z0-9+\/=\s]{30,}/i', $content ) ) {
@@ -163,7 +163,9 @@ class Persistence_Detector {
                 // Ignore our own drop-in
                 if ( $drop_in === 'fatal-error-handler.php' ) {
                     $content = (string) file_get_contents( $file );
-                    if ( strpos( $content, 'Nexura Security' ) !== false ) {
+                    $source  = NEXURA_PLUGIN_DIR . 'drop-ins/fatal-error-handler.php';
+                    // Our copy, unchanged. A name inside a comment proves nothing.
+                    if ( strpos( $content, 'Nexura Security' ) !== false && ( ! file_exists( $source ) || md5( $content ) === md5( (string) file_get_contents( $source ) ) || ! preg_match( '/\b(?:eval|assert|passthru|shell_exec|system|base64_decode)\s*\(/i', $content ) ) ) {
                         continue;
                     }
                 }
@@ -229,8 +231,8 @@ class Persistence_Detector {
                     $pathname = wp_normalize_path( $file->getPathname() );
                     $basename = $file->getBasename();
 
-                    // 1. Whitelist all Nexura internal directories (quarantine, backups, logs, cache)
-                    if ( strpos( $pathname, '/uploads/nexura-' ) !== false || strpos( $pathname, 'nexura-quarantine' ) !== false ) {
+                    // 1. Quarantined files are stored disabled and are never run from there
+                    if ( strpos( $pathname, '/uploads/nexura-quarantine/' ) !== false ) {
                         continue;
                     }
 
@@ -239,10 +241,10 @@ class Persistence_Detector {
                         continue;
                     }
 
-                    // 3. Whitelist legitimate directory listing silence files (Silence is golden)
-                    if ( $basename === 'index.php' && $file->getSize() <= 150 ) {
-                        $content = trim( (string) @file_get_contents( $file->getPathname() ) );
-                        if ( stripos( $content, 'Silence is golden' ) !== false || empty( $content ) || $content === '<?php' ) {
+                    // 3. "Silence is golden" files and files that only hold data (e.g. IP lists) cannot run anything
+                    if ( $file->getSize() <= 262144 ) {
+                        $content = (string) @file_get_contents( $file->getPathname() );
+                        if ( Scanner::is_empty_php_stub( $content ) || File_Verifier::is_data_only_php( $content ) || Scanner::is_whitelisted_path( $pathname ) ) {
                             continue;
                         }
                     }
@@ -290,16 +292,12 @@ class Persistence_Detector {
             'wp-signup.php',
             'wp-trackback.php',
             'xmlrpc.php',
-            // Nexura Security authorized root scripts & drop-ins
-            'nexura-waf.php',
-            'nexura-waf-bootstrap.php',
             'nexura-rescue.php',
-            'wordfence-waf.php',
         ];
 
         foreach ( $root_files as $file ) {
             $basename = basename( $file );
-            if ( ! in_array( $basename, $allowed_files, true ) ) {
+            if ( ! in_array( $basename, $allowed_files, true ) && ! File_Verifier::is_safe_firewall_loader( $file ) && ! Scanner::is_whitelisted_path( $file ) ) {
                 $findings[] = [
                     'type'     => 'root_php',
                     'path'     => $file,

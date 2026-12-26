@@ -45,7 +45,7 @@ class Attack_Logger {
         $wpdb->insert(
             $table_name,
             [
-                'ip_address'   => sanitize_text_field( $ip_address ),
+                'ip_address'   => sanitize_text_field( apply_filters( 'nexura_log_ip', $ip_address ) ),
                 'country'      => '' !== $country ? $country : 'Unknown',
                 'attack_type'  => sanitize_text_field( $attack_type ),
                 'action_taken' => sanitize_text_field( $action_taken ),

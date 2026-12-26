@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.26] - 2026-12-26
+
+### New Features & Defense
+- **Automated & AI Attack Defense:** Added defense against automated and AI attack tools (such as ARTEX), detecting known tool signatures, SQL that writes files/triggers/users, rapid probing for secret or missing files, and repeated attack variations (verified search engines are never stopped).
+- **Distributed Brute-Force Protection:** Added protection against password attacks targeting a single account from many IP addresses; the account is never locked, and previously used owner addresses keep the normal limit.
+- **Database & Trigger Scanning:** Malware scan now reports MySQL triggers that modify users, settings, or content, as well as database logs written inside the website (harmless plugin triggers are marked as "review" only).
+- **Blocked IP Management:** Login Security now displays IP addresses blocked by the firewall with a one-click Unblock button.
+
+### Security Hardening & Accuracy
+- **Scanner Accuracy & Security:** Removed false alarms on Nexura's own data/firewall files, firewall loaders of other known security plugins, `.htaccess` backups, WordPress/Elementor caches with YouTube videos, other apps on the same hosting, and `exit`-only files (old false alarms are cleared automatically). Firewall loaders are now trusted only when their complete code is verified.
+- **WAF Fallback Startup:** On new installations and servers that ignore `auto_prepend_file`, the firewall now starts automatically from the plugin instead of waiting for settings to be saved.
+- **Proxy & Crawler Handling:** Behind an unconfigured proxy or CDN, one attacker can no longer ban all visitors. Lockout messages show the real lockout time, and legitimate SEO/search crawlers (Ahrefs, Semrush, Baidu, Petal, etc.) are no longer treated as attackers.
+- **Whitelist & REST API Hardening:** Fixed whitelist support on Windows servers, symlinked folders, and database items; fixed the "Restrict REST API" hardening option so shops, forms, and embeds remain available to visitors.
+
+### Bug Fixes & Pro Improvements
+- **Safe Cleaning & Undo (Pro):** Clean and Clean All now re-check every finding first, never delete core, configuration, or merely unusual files, and keep a snapshot so deleted files can be restored. Database cleaning now properly cleans reported items with an undo copy, and normal posts with videos or embeds are no longer changed to drafts.
+- **Ghost Admin & User Protection:** Administrators promoted on the Users page or present after a site move/restore are no longer demoted by the hidden administrator check. Pro customer/member accounts with usernames containing words like "test" or "admin" are no longer blocked after registration (affected accounts are released automatically), and unapproved admin accounts send an alert with approve/delete options under Database IDS.
+- **Reinfection Guard & Dashboard:** Reinfection Guard no longer reports "Critical" for scheduled tasks left behind by removed plugins, and harmless findings no longer add up to a high score. Dashboard now counts critical findings with high-risk findings, and cards fit properly on smaller laptops.
+- **SSL, Analytics & Privacy (Pro):** Replaced the self-signed SSL generator with real site certificate monitoring and 14-day expiration alerts. WAF Analytics now displays real blocked requests, countries, and recent attacks (removed placeholder numbers and simulated CPU chart). Privacy & Data now supports shortened IPs in logs, log retention, personal data export/erasure, and log deletion.
+- **AI Chat Context (Pro):** AI chat now has context of your security score, settings, and finding counts for tailored responses.
+- **Server & Uninstall Fixes:** Folder permissions are no longer flagged as insecure on Windows servers, and deleting all plugin data on uninstall now also removes login data stored with user accounts.
+
+---
+
 ## [1.0.25] - 2026-12-16
 
 ### New Features & Compatibility

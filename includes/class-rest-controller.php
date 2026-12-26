@@ -349,6 +349,9 @@ class Rest_Controller extends WP_REST_Controller {
      */
     public function whitelist_file( $request ) {
         $raw_path = sanitize_text_field( $request->get_param( 'file_path' ) );
+        if ( 0 === strpos( $raw_path, 'db_scan:' ) ) {
+            return $this->whitelist_db_item( $raw_path, sanitize_text_field( (string) $request->get_param( 'pattern' ) ) );
+        }
         $file_path = $this->get_secure_path( $raw_path );
         
         if ( ! $file_path ) {
@@ -368,7 +371,7 @@ class Rest_Controller extends WP_REST_Controller {
         global $wpdb;
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Custom scan results table.
         $wpdb->delete( $wpdb->prefix . 'NEXURA_scan_results', [ 'file_path' => $raw_path ] );
-        delete_transient( 'nexura_scan_counts' );
+        Scanner::refresh_issue_count();
         
         return rest_ensure_response([
             'success' => true,
@@ -377,22 +380,45 @@ class Rest_Controller extends WP_REST_Controller {
     }
 
     /**
+     * Whitelists one database item (an option, post or account), not the whole batch it was in.
+     *
+     * @param string $raw_path Stored path, e.g. "db_scan:options:200".
+     * @param string $pattern  Finding name.
+     */
+    private function whitelist_db_item( $raw_path, $pattern ) {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Custom scan results table.
+        $row_id = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$wpdb->prefix}NEXURA_scan_results WHERE file_path = %s AND pattern = %s", $raw_path, $pattern ) );
+        if ( ! $row_id ) {
+            return new \WP_Error( 'invalid_file', 'Item not found in the scan results.', [ 'status' => 400 ] );
+        }
+        $whitelisted = get_option( 'NEXURA_whitelisted_files', [] );
+        $whitelisted = is_array( $whitelisted ) ? $whitelisted : [];
+        if ( ! in_array( 'db_item:' . $pattern, $whitelisted, true ) ) {
+            $whitelisted[] = 'db_item:' . $pattern;
+            update_option( 'NEXURA_whitelisted_files', $whitelisted, false );
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Custom scan results table.
+        $wpdb->delete( $wpdb->prefix . 'NEXURA_scan_results', [ 'id' => $row_id ], [ '%d' ] );
+        Scanner::refresh_issue_count();
+        return rest_ensure_response( [ 'success' => true, 'message' => 'Item whitelisted successfully.' ] );
+    }
+
+    /**
      * Remove a file from the whitelist.
      */
     public function unwhitelist_file( $request ) {
         $raw_path = sanitize_text_field( $request->get_param( 'file_path' ) );
-        $file_path = $this->get_secure_path( $raw_path );
-        
-        if ( ! $file_path ) {
-            return new \WP_Error( 'invalid_file', 'Invalid file path.', [ 'status' => 400 ] );
-        }
-        
         $whitelisted = get_option( 'NEXURA_whitelisted_files', [] );
         if ( ! is_array( $whitelisted ) ) {
             $whitelisted = [];
         }
         
-        $key = array_search( $file_path, $whitelisted, true );
+        // The stored text is the key, so entries of files that no longer exist can be removed too.
+        $key = array_search( $raw_path, $whitelisted, true );
+        if ( false === $key ) {
+            $key = array_search( $this->get_secure_path( $raw_path ), $whitelisted, true );
+        }
         if ( $key !== false ) {
             unset( $whitelisted[$key] );
             update_option( 'NEXURA_whitelisted_files', array_values( $whitelisted ), false );

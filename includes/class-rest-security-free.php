@@ -23,6 +23,11 @@ class REST_Security_Free {
             add_action( 'template_redirect', [ $this, 'block_author_enumeration' ], 1 );
         }
 
+        // Hardening > Restrict REST API
+        if ( (int) get_option( 'NEXURA_restrict_rest_api', 0 ) === 1 ) {
+            add_filter( 'rest_authentication_errors', [ $this, 'require_login' ], 50 );
+        }
+
         // Disable XML-RPC (common attack vector)
         if ( $disable_xmlrpc === '1' ) {
             add_filter( 'xmlrpc_enabled', '__return_false', 9999 );
@@ -34,6 +39,29 @@ class REST_Security_Free {
         if ( $disable_app_pass === '1' ) {
             add_filter( 'wp_is_application_passwords_available', '__return_false' );
         }
+    }
+
+    /**
+     * Visitors who are not signed in may use only the REST routes that shops, forms and embeds need.
+     */
+    public function require_login( $result ) {
+        if ( ! empty( $result ) || is_user_logged_in() ) {
+            return $result;
+        }
+
+        $route = isset( $GLOBALS['wp']->query_vars['rest_route'] ) ? (string) $GLOBALS['wp']->query_vars['rest_route'] : '';
+        /**
+         * Filters the REST namespaces that stay public.
+         *
+         * @param string[] $namespaces First part(s) of the route.
+         */
+        $public = (array) apply_filters( 'nexura_public_rest_namespaces', [ 'oembed', 'wc', 'wc-analytics', 'wc-stripe', 'wccom-site', 'contact-form-7', 'wpforms', 'gf', 'elementor', 'jetpack', 'nexura' ] );
+        $first  = strtok( ltrim( $route, '/' ), '/' );
+        if ( in_array( $first, $public, true ) ) {
+            return $result;
+        }
+
+        return new \WP_Error( 'rest_login_required', __( 'Please sign in to use the REST API.', 'nexura-security' ), [ 'status' => 401 ] );
     }
 
     /**

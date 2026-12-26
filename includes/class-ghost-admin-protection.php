@@ -19,6 +19,26 @@ class Ghost_Admin_Protection {
         // Also detect immediately if user is registered via normal WP functions
         add_action( 'user_register', [ $this, 'check_new_user_role' ], 10, 1 );
         add_action( 'profile_update', [ $this, 'check_new_user_role' ], 10, 2 );
+        // "Change role to" on the Users page fires only this one
+        add_action( 'set_user_role', [ $this, 'remember_promoted_admin' ], 10, 2 );
+    }
+
+    /**
+     * An administrator or WP-CLI made this user an administrator: keep it.
+     */
+    public function remember_promoted_admin( $user_id, $role ) {
+        if ( 'administrator' === $role && ( 'cli' === php_sapi_name() || current_user_can( 'promote_users' ) ) ) {
+            $this->remember_admin( $user_id );
+        }
+    }
+
+    private function remember_admin( $user_id ) {
+        $known = array_filter( array_map( 'intval', (array) get_option( 'nexura_known_safe_admins', [] ) ) );
+        // An empty list means the first scan has not run yet; it adds all current administrators.
+        if ( $known && ! in_array( (int) $user_id, $known, true ) ) {
+            $known[] = (int) $user_id;
+            update_option( 'nexura_known_safe_admins', $known );
+        }
     }
 
     /**
@@ -49,6 +69,8 @@ class Ghost_Admin_Protection {
                     sprintf( 'A rogue administrator account "%s" (ID: %d) was detected and automatically demoted to Subscriber. This may indicate a SQL injection or zero-day exploit attempt.', $user->user_login, $user_id ),
                     'critical'
                 );
+            } else {
+                $this->remember_admin( $user_id );
             }
         } else {
             // An actual admin created this user, so it's safe. Add to whitelist.
@@ -82,6 +104,18 @@ class Ghost_Admin_Protection {
         if ( empty( $known_admins ) ) {
             // First time setup: whitelist all current admins assuming the site is clean right now
             update_option( 'nexura_known_safe_admins', $current_admins );
+            return;
+        }
+
+        // None of the known administrators is left: the site was moved or restored from another copy,
+        // where users have other IDs. Demoting everybody would lock the owner out, so start again.
+        if ( ! array_intersect( $known_admins, $current_admins ) ) {
+            update_option( 'nexura_known_safe_admins', $current_admins );
+            Alert_System::send_alert(
+                'Administrator list was renewed',
+                'None of the administrators known to Nexura Security exists any more. This is normal after moving or restoring a site. Please check under Users that you know every administrator.',
+                'high'
+            );
             return;
         }
 

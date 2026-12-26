@@ -230,13 +230,13 @@ class Cron_Persistence_Analyzer {
                     $has_callback = isset( $wp_filter[ $hook ] );
                     $evidence_msg = $has_callback 
                         ? "Suspicious WP-Cron hook '{$hook}' detected with unrecognized or non-plugin callback."
-                        : "Orphaned WP-Cron hook '{$hook}' detected. Scheduled in database without any active plugin or theme handler.";
+                        : "Leftover WP-Cron hook '{$hook}' detected. It was left by a plugin or theme that is no longer active. No code runs for it, so it is harmless; you can remove it to tidy up.";
 
                     $findings[] = [
                         'type'     => 'wp_cron',
                         'hook'     => $hook,
                         'evidence' => $evidence_msg,
-                        'risk'     => $risk_level
+                        'risk'     => $has_callback ? $risk_level : 10
                     ];
                 }
             }

@@ -35,17 +35,23 @@ class Config_Persistence_Analyzer {
                     continue;
                 }
 
-                // Check for auto_prepend_file
-                if ( stripos( $content, 'auto_prepend_file' ) !== false ) {
-                    // Whitelist Nexura's own auto_prepend_file
-                    if ( stripos( $content, 'nexura-waf-bootstrap.php' ) === false ) {
-                        $findings[] = [
-                            'type'     => 'config_injection',
-                            'path'     => $path,
-                            'evidence' => "auto_prepend_file detected in {$name}",
-                            'risk'     => 95
-                        ];
-                    }
+                // Every auto_prepend/append target is opened and checked, so an extra line beside
+                // the real firewall loader is still reported.
+                $unsafe = File_Verifier::get_unsafe_prepend_targets( $content );
+                if ( 'wp-config.php' !== $name && ! empty( $unsafe ) ) {
+                    $findings[] = [
+                        'type'     => 'config_injection',
+                        'path'     => $path,
+                        'evidence' => "auto_prepend_file detected in {$name}: " . implode( ', ', $unsafe ),
+                        'risk'     => 95
+                    ];
+                } elseif ( 'wp-config.php' === $name && preg_match( '/ini_set\s*\(\s*[\'"]auto_(?:prepend|append)_file/i', $content ) ) {
+                    $findings[] = [
+                        'type'     => 'config_injection',
+                        'path'     => $path,
+                        'evidence' => "auto_prepend_file detected in {$name}",
+                        'risk'     => 95
+                    ];
                 }
 
                 // wp-config.php always loads wp-settings.php. Only other includes are suspicious.

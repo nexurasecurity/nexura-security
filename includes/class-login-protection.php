@@ -48,6 +48,7 @@ class Login_Protection {
 
         // Clear IP lockouts on successful login or password reset
         add_action( 'wp_login', [ $this, 'clear_ip_lockout' ] );
+        add_action( 'wp_login', [ $this, 'remember_login_ip' ], 10, 2 );
         add_action( 'after_password_reset', [ $this, 'clear_ip_lockout' ] );
 
         // Add warning message to failed login attempts
@@ -63,6 +64,60 @@ class Login_Protection {
         delete_transient( 'NEXURA_lockout_expiry_' . $ip );
         delete_transient( 'NEXURA_lockout_strike_' . $ip );
         delete_transient( 'NEXURA_lockout_data_' . $ip );
+    }
+
+    /**
+     * Remember (hashed) where a user normally signs in from, so an attack on the account from many
+     * addresses never makes sign-in stricter for its owner.
+     */
+    public function remember_login_ip( $user_login, $user = null ) {
+        if ( ! $user instanceof \WP_User ) {
+            return;
+        }
+        $hash  = wp_hash( $this->get_client_ip() );
+        $known = array_values( array_diff( (array) get_user_meta( $user->ID, 'NEXURA_known_login_ips', true ), [ $hash, '' ] ) );
+        $known[] = $hash;
+        update_user_meta( $user->ID, 'NEXURA_known_login_ips', array_slice( $known, -10 ) );
+    }
+
+    /**
+     * Attack tools spread password guesses for one account over many addresses, so each address stays
+     * under the limit. Once five addresses have failed on the same account within 30 minutes, an
+     * address that never signed in to it gets two attempts. The account itself is never locked.
+     *
+     * @param string $username Name or email that was tried.
+     * @param string $ip       Visitor address.
+     * @return int Attempts allowed for this visitor.
+     */
+    private function get_attempt_limit( $username, $ip ) {
+        $user = get_user_by( 'login', $username );
+        if ( ! $user && is_email( $username ) ) {
+            $user = get_user_by( 'email', $username );
+        }
+        if ( ! $user ) {
+            return $this->max_attempts; // Unknown names are not stored: a flood must not fill the database.
+        }
+
+        $key  = 'NEXURA_account_attack_' . $user->ID;
+        $hash = wp_hash( $ip );
+        $seen = get_transient( $key );
+        $seen = is_array( $seen ) ? $seen : [];
+        if ( count( $seen ) < 5 && ! in_array( $hash, $seen, true ) ) {
+            $seen[] = $hash;
+            set_transient( $key, $seen, 30 * MINUTE_IN_SECONDS );
+            if ( 5 === count( $seen ) ) {
+                Attack_Logger::log_attack( $ip, 'Distributed Password Attack on "' . $user->user_login . '"', 'Stricter limit for unknown addresses' );
+                Alert_System::send_alert(
+                    'Password attack from many addresses',
+                    sprintf( 'Failed sign-ins for the account "%s" came from at least 5 different IP addresses within 30 minutes. New addresses now get 2 attempts. Please use a strong password and turn on two-factor authentication or a passkey for this account.', $user->user_login ),
+                    in_array( 'administrator', (array) $user->roles, true ) ? 'critical' : 'high'
+                );
+            }
+        }
+        if ( count( $seen ) < 5 || in_array( $hash, (array) get_user_meta( $user->ID, 'NEXURA_known_login_ips', true ), true ) ) {
+            return $this->max_attempts;
+        }
+        return min( 2, $this->max_attempts );
     }
 
     /**
@@ -105,7 +160,7 @@ class Login_Protection {
         // Check current attempts after resetting an expired lockout.
         $attempts = get_transient( 'NEXURA_login_attempts_' . $ip );
 
-        if ( $attempts !== false && $attempts >= $this->max_attempts ) {
+        if ( ( false !== $expiry && $expiry > time() ) || ( false !== $attempts && $attempts >= $this->max_attempts ) ) {
             return new \WP_Error( 'too_many_retries', wp_kses_post( __( '<strong>ERROR</strong>: Too many failed login attempts. Please try again later.', 'nexura-security' ) ) );
         }
 
@@ -144,7 +199,7 @@ class Login_Protection {
 
         set_transient( 'NEXURA_login_attempts_' . $ip, $attempts, 24 * HOUR_IN_SECONDS );
 
-        if ( $attempts >= $this->max_attempts ) {
+        if ( $attempts >= $this->get_attempt_limit( $username, $ip ) ) {
             
             $strike = get_transient( 'NEXURA_lockout_strike_' . $ip );
             if ( $strike === false ) {
@@ -501,15 +556,7 @@ class Login_Protection {
             $strike = (int) $strike;
         }
         
-        if ( $strike === 1 ) {
-            $lockout_minutes = 10;
-        } elseif ( $strike === 2 ) {
-            $lockout_minutes = 30;
-        } elseif ( $strike === 3 ) {
-            $lockout_minutes = 60;
-        } else {
-            $lockout_minutes = 24 * 60;
-        }
+        $lockout_minutes = max( 1, (int) ceil( $this->lockout_duration / MINUTE_IN_SECONDS ) );
 
         $blocked_msg = sprintf(
             /* translators: 1: number of minutes, 2: current strike level */

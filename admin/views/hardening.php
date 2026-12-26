@@ -81,13 +81,16 @@ if ( ! defined( 'ABSPATH' ) ) {
         ABSPATH . '.htaccess'     => [ 'type' => 'file', 'recommended' => '0644' ],
     ];
 
+    // Windows has no Unix permissions: PHP reports 0777 for every folder there, which is not a problem.
+    $nexura_is_windows = 'Windows' === PHP_OS_FAMILY;
+
     $nexura_all_secure = true;
     foreach ( $nexura_paths_to_check as $nexura_path => $nexura_info ) {
         if ( ! file_exists( $nexura_path ) ) { continue; }
         $nexura_perms   = substr( sprintf( '%o', fileperms( $nexura_path ) ), -4 );
-        $nexura_is_safe = ( $nexura_info['type'] === 'dir' )
+        $nexura_is_safe = $nexura_is_windows || ( ( $nexura_info['type'] === 'dir' )
             ? in_array( $nexura_perms, [ '0755', '0750', '0700' ], true )
-            : in_array( $nexura_perms, [ '0644', '0640', '0600', '0400' ], true );
+            : in_array( $nexura_perms, [ '0644', '0640', '0600', '0400' ], true ) );
         $nexura_is_acked = in_array( $nexura_path, $nexura_acknowledged, true );
         if ( ! $nexura_is_safe && ! $nexura_is_acked ) { $nexura_all_secure = false; }
     }
@@ -116,9 +119,9 @@ if ( ! defined( 'ABSPATH' ) ) {
                 if ( ! file_exists( $nexura_path ) ) { continue; }
 
                 $nexura_perms    = substr( sprintf( '%o', fileperms( $nexura_path ) ), -4 );
-                $nexura_is_safe  = ( $nexura_info['type'] === 'dir' )
+                $nexura_is_safe  = $nexura_is_windows || ( ( $nexura_info['type'] === 'dir' )
                     ? in_array( $nexura_perms, [ '0755', '0750', '0700' ], true )
-                    : in_array( $nexura_perms, [ '0644', '0640', '0600', '0400' ], true );
+                    : in_array( $nexura_perms, [ '0644', '0640', '0600', '0400' ], true ) );
                 $nexura_is_acked = in_array( $nexura_path, $nexura_acknowledged, true );
                 $nexura_row_id   = 'nperm-' . md5( $nexura_path );
                 $nexura_display  = str_replace( ABSPATH, '', $nexura_path ) ?: '/';
@@ -127,7 +130,7 @@ if ( ! defined( 'ABSPATH' ) ) {
                 ?>
                 <tr id="<?php echo esc_attr( $nexura_row_id ); ?>">
                     <td><code><?php echo esc_html( $nexura_display ); ?></code></td>
-                    <td class="nperm-current"><code><?php echo esc_html( $nexura_perms ); ?></code></td>
+                    <td class="nperm-current"><code><?php echo esc_html( $nexura_is_windows ? __( 'Managed by Windows', 'nexura-security' ) : $nexura_perms ); ?></code></td>
                     <td><code><?php echo esc_html( $nexura_info['recommended'] ); ?></code></td>
                     <td class="nperm-status">
                         <?php if ( $nexura_is_safe ) : ?>

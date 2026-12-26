@@ -4,7 +4,7 @@
  * Plugin Name: Nexura Security – Malware Scanner, Firewall & 2FA
  * Plugin URI: https://wordpress.org/plugins/nexura-security/
  * Description: Enterprise-level WordPress security plugin with malware scanning, file integrity monitoring, vulnerability auditing, and Google Safe Browsing integration.
- * Version: 1.0.25
+ * Version: 1.0.26
  * Author: Nexura Security
  * Author URI: https://profiles.wordpress.org/nexurasecurity/
  * License: GPL-2.0+
@@ -74,7 +74,7 @@ add_action( 'admin_init', function () {
 // phpcs:enable
 // Define Constants
 if ( !defined( 'NEXURA_VERSION' ) ) {
-    define( 'NEXURA_VERSION', '1.0.25' );
+    define( 'NEXURA_VERSION', '1.0.26' );
 }
 if ( !defined( 'NEXURA_PLUGIN_DIR' ) ) {
     define( 'NEXURA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
@@ -192,8 +192,16 @@ if ( !function_exists( 'nexura_fs_uninstall' ) ) {
             // 1. Delete all options
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
             $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'NEXURA_%'" );
+            // Delete the plugin's data stored with user accounts (2FA, passkeys, known addresses)
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $wpdb->query( "DELETE FROM {$wpdb->usermeta} WHERE meta_key LIKE 'NEXURA\\_%'" );
             // 2. Drop all custom tables
-            $tables = [$wpdb->prefix . 'NEXURA_scan_results', $wpdb->prefix . 'NEXURA_activity_logs', $wpdb->prefix . 'NEXURA_threat_ips'];
+            $tables = [
+                $wpdb->prefix . 'NEXURA_scan_results',
+                $wpdb->prefix . 'NEXURA_activity_logs',
+                $wpdb->prefix . 'NEXURA_threat_ips',
+                $wpdb->prefix . 'NEXURA_attack_logs'
+            ];
             foreach ( $tables as $table ) {
                 // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange
                 $wpdb->query( "DROP TABLE IF EXISTS {$table}" );

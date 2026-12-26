@@ -14,6 +14,8 @@ $NEXURA_total_scanned = (int) get_option( 'NEXURA_scan_total', 0 );
 
 $NEXURA_critical_issues = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}NEXURA_scan_results WHERE risk_score = %s", 'Critical' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
+$NEXURA_high_issues += $NEXURA_critical_issues; // the cards show critical and high findings together
+
 $NEXURA_score = \Nexura_Security\Security_Score::get_score();
 $NEXURA_risk = \Nexura_Security\Security_Score::get_risk_level( $NEXURA_score );
 
@@ -179,7 +181,7 @@ $NEXURA_offset = $NEXURA_circumference - ( $NEXURA_score / 100 ) * $NEXURA_circu
                 <span class="nexura-notification-icon"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg></span>
                 <div class="nexura-notification-body">
                     <div class="nexura-notification-title">High-Risk Threats Found</div>
-                    <div class="nexura-notification-text"><?php echo esc_html( $NEXURA_high_issues ); ?> critical issue(s) need immediate attention.</div>
+                    <div class="nexura-notification-text"><?php echo esc_html( $NEXURA_high_issues ); ?> critical or high-risk issue(s) need immediate attention.</div>
                 </div>
                 <span class="nexura-notification-time">Now</span>
             </div>
@@ -283,7 +285,7 @@ $NEXURA_offset = $NEXURA_circumference - ( $NEXURA_score / 100 ) * $NEXURA_circu
 
                     if ( substr( $NEXURA_malware_name, 0, 1 ) === '/' && strlen( $NEXURA_malware_name ) > 20 ) {
                         $NEXURA_malware_name = 'Custom Malware Payload';
-                    } elseif ( strpos( $NEXURA_malware_name, '_' ) !== false ) {
+                    } elseif ( strpos( $NEXURA_malware_name, '_' ) !== false && 0 !== strpos( (string) $NEXURA_alert['file_path'], 'db_scan:' ) ) {
                         $NEXURA_malware_name = ucwords( str_replace( '_', ' ', $NEXURA_malware_name ) );
                     }
 

@@ -428,7 +428,7 @@ class Scanner {
                     // We do NOT blindly whitelist by filename â€” a hacker could name their malware
                     // 'nexura-waf-bootstrap.php' to evade the scanner. Instead, we verify the file's
                     // content signature matches what Nexura actually generates before skipping it.
-                    if ( basename( $pathname ) === 'nexura-waf-bootstrap.php' && $this->is_genuine_waf_bootstrap( $pathname ) ) {
+                    if ( basename( $pathname ) === 'nexura-waf-bootstrap.php' && File_Verifier::is_safe_firewall_loader( $pathname ) ) {
                         continue;
                     }
                     
@@ -551,7 +551,7 @@ class Scanner {
      * @param string $filename The basename of the file or directory.
      * @return bool True if allowed, false otherwise.
      */
-    private function is_allowed_root_file( $filename ) {
+    private function is_allowed_root_file( $filename, $content = null ) {
         $allowed = [
             'index.php', 'license.txt', 'readme.html', 'wp-activate.php',
             'wp-blog-header.php', 'wp-comments-post.php', 'wp-config.php',
@@ -562,6 +562,11 @@ class Scanner {
             'wp-config.bak', 'wp-config.old', 'error_log', '.ftpquota', 
             'cgi-bin', '.well-known', 'nexura-rescue.php',
         ];
+
+        // Backup copies of .htaccess / .user.ini that other plugins leave beside the original.
+        if ( null !== $content && File_Verifier::is_config_backup( $filename, $content ) ) {
+            return true;
+        }
         
         // Google site verification
         if ( preg_match( '/^google[a-f0-9]+\.html$/i', $filename ) ) {
@@ -577,15 +582,10 @@ class Scanner {
             return true;
         }
 
-        // Security: nexura-waf-bootstrap.php is allowed ONLY if its content matches the
-        // signature that Nexura Hardening actually generates. A hacker cannot just rename
-        // their malware to 'nexura-waf-bootstrap.php' to bypass Rogue Root detection.
-        if ( strtolower( $filename ) === 'nexura-waf-bootstrap.php' ) {
-            if ( ! function_exists( 'get_home_path' ) ) {
-                require_once ABSPATH . 'wp-admin/includes/file.php';
-            }
-            $full_path = get_home_path() . 'nexura-waf-bootstrap.php';
-            return $this->is_genuine_waf_bootstrap( $full_path );
+        // Firewall loaders are allowed only when their code does nothing except load a known
+        // firewall. A renamed backdoor, or extra code added to a real loader, fails this check.
+        if ( in_array( strtolower( $filename ), [ 'nexura-waf-bootstrap.php', 'wordfence-waf.php', 'aios-bootstrap.php' ], true ) ) {
+            return File_Verifier::is_safe_firewall_loader( ABSPATH . $filename );
         }
         
         // Check PRO whitelist
@@ -601,43 +601,198 @@ class Scanner {
     }
 
     /**
-     * Verifies that a file named nexura-waf-bootstrap.php is genuinely generated
-     * by Nexura Security's WAF hardening feature, and not a hacker-placed imposter.
+     * Tells whether a stored finding is still true. Used after an update (old results are
+     * checked again with the current rules) and before the Pro cleaner changes anything.
      *
-     * A hacker could read the plugin source, learn the filename is whitelisted, and
-     * name their malware 'nexura-waf-bootstrap.php' to evade detection. This method
-     * prevents that by validating the file's content signature.
-     *
-     * @param string $full_path Absolute path to the file.
-     * @return bool True only if content matches the genuine Nexura WAF bootstrap signature.
+     * @param string $path    Stored file_path.
+     * @param string $pattern Stored pattern.
+     * @return bool False only when the item is proven harmless or already gone.
      */
-    private function is_genuine_waf_bootstrap( $full_path ) {
-        if ( ! file_exists( $full_path ) || ! is_readable( $full_path ) ) {
-            return false;
+    public function is_finding_valid( $path, $pattern ) {
+        $path    = (string) $path;
+        $pattern = (string) $pattern;
+
+        if ( 0 === strpos( $path, 'db_scan:' ) ) {
+            if ( preg_match( '/^(?:Injected (?:Code|Script)|Script to Review) in Option: (.+)$/', $pattern, $m ) ) {
+                return null !== self::inspect_option_by_name( $m[1] );
+            }
+            if ( preg_match( '/^(?:Injected Code|Script to Review) in (?:Post ID (\d+):|[\w\- ]+ \(ID: (\d+)\))/', $pattern, $m ) ) {
+                $post = get_post( (int) end( $m ) );
+                return $post && null !== Content_Inspector::inspect( $post->post_content );
+            }
+            return true;
         }
 
-        // Read only the first 512 bytes â€” the genuine file is tiny and its signature is at the top.
-        // This avoids loading a potentially huge malicious file into memory.
-        $handle = @fopen( $full_path, 'r' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-        if ( ! $handle ) {
+        if ( ! is_file( $path ) || ! is_readable( $path ) ) {
+            return file_exists( $path );
+        }
+        $name = strtolower( basename( $path ) );
+        if ( 'config_auto_prepend' === $pattern ) {
+            return array() !== File_Verifier::get_unsafe_prepend_targets( (string) @file_get_contents( $path ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+        }
+        if ( 'rogue_root_item' === $pattern || 0 === strpos( $pattern, 'suspicious_upload_ext' ) ) {
+            if ( filesize( $path ) > 1024 * 1024 ) {
+                return true;
+            }
+            $content = (string) @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            if ( 'rogue_root_item' === $pattern ) {
+                return $this->is_rogue_root_file( $path, $content );
+            }
+            return ! self::is_empty_php_stub( $content ) && ! File_Verifier::is_data_only_php( $content );
+        }
+        return true;
+    }
+
+    /**
+     * Removes stored findings that the current rules no longer report, so users do not keep
+     * seeing old false alarms after an update.
+     *
+     * @return int Number of removed rows.
+     */
+    public static function recheck_results() {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $rows = $wpdb->get_results( "SELECT id, file_path, pattern FROM {$wpdb->prefix}NEXURA_scan_results ORDER BY id ASC LIMIT 500" );
+        if ( empty( $rows ) ) {
+            return 0;
+        }
+        $scanner = new self();
+        $removed = 0;
+        foreach ( $rows as $row ) {
+            if ( ! $scanner->is_finding_valid( $row->file_path, $row->pattern ) ) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+                $wpdb->delete( $wpdb->prefix . 'NEXURA_scan_results', [ 'id' => (int) $row->id ], [ '%d' ] );
+                $removed++;
+            }
+        }
+        if ( $removed > 0 ) {
+            self::refresh_issue_count();
+        }
+        return $removed;
+    }
+
+    /**
+     * Makes the stored issue counter match the results table.
+     */
+    public static function refresh_issue_count() {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        update_option( 'NEXURA_scan_issues', (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$wpdb->prefix}NEXURA_scan_results" ), false );
+        delete_transient( 'nexura_scan_counts' );
+    }
+
+    /**
+     * True for a runnable file directly in the WordPress root that does not belong there.
+     * Plain data files (ads.txt, sitemap.xml, .gitignore ...) cannot run and are never rogue.
+     *
+     * @param string $path    Absolute path.
+     * @param string $content File content.
+     * @return bool
+     */
+    private function is_rogue_root_file( $path, $content ) {
+        if ( untrailingslashit( wp_normalize_path( dirname( $path ) ) ) !== untrailingslashit( wp_normalize_path( ABSPATH ) ) ) {
             return false;
         }
-        $header = fread( $handle, 512 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
-        fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-
-        if ( ! $header ) {
+        $filename = basename( $path );
+        if ( $this->is_allowed_root_file( $filename, $content ) ) {
             return false;
         }
+        $ext = strtolower( (string) pathinfo( $filename, PATHINFO_EXTENSION ) );
+        if ( in_array( $ext, self::php_executable_extensions(), true ) ) {
+            return ! self::is_empty_php_stub( $content );
+        }
+        return in_array( $ext, [ 'pl', 'cgi', 'py', 'sh', 'exe', 'bat', 'cmd' ], true ) || false !== stripos( $content, '<?php' );
+    }
 
-        // The genuine file MUST contain BOTH of these signature lines (written by class-hardening.php).
-        // A hacker's malware will not contain both of these exact strings.
-        $sig1 = '// Nexura Security WAF Bootstrap';
-        $sig2 = '// This file is generated automatically. Do not edit.';
-        $sig3 = 'nexura-waf.php';
+    /**
+     * Runs the content rules on one option.
+     *
+     * @param string $name  Option name.
+     * @param string $value Raw database value.
+     * @return array|null Result of Content_Inspector::inspect().
+     */
+    public static function inspect_option( $name, $value ) {
+        // The plugin's own settings hold malware signatures.
+        if ( preg_match( '/^(?:_(?:site_)?transient_(?:timeout_)?)?nexura_/i', $name ) ) {
+            return null;
+        }
+        $result = Content_Inspector::inspect( $value );
+        if ( ! $result ) {
+            return null;
+        }
+        // Descriptions that WordPress downloads from WordPress.org contain videos and code samples.
+        // Only a real encoded payload counts there.
+        if ( Content_Inspector::is_remote_text_cache( $name ) && ! ( 'php_backdoor' === $result['check'] && preg_match( '/\(\s*[\'"][A-Za-z0-9+\/=]{40,}/', $value ) ) ) {
+            return null;
+        }
+        return $result;
+    }
 
-        return ( strpos( $header, $sig1 ) !== false
-            && strpos( $header, $sig2 ) !== false
-            && strpos( $header, $sig3 ) !== false );
+    /**
+     * @param string $name Option name.
+     * @return array|null
+     */
+    private static function inspect_option_by_name( $name ) {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+        return null === $value ? null : self::inspect_option( $name, $value );
+    }
+
+    /**
+     * Notes a folder in the WordPress root that WordPress did not create. One line for the
+     * folder, not one per file: it may well be another website or app of the owner.
+     *
+     * @param string $dir Absolute folder path.
+     * @return int Number of saved findings.
+     */
+    private function check_root_folder( $dir ) {
+        $dir = untrailingslashit( wp_normalize_path( $dir ) );
+        if ( dirname( $dir ) !== untrailingslashit( wp_normalize_path( ABSPATH ) ) ) {
+            return 0;
+        }
+        $name = basename( $dir );
+        if ( in_array( $name, [ 'wp-admin', 'wp-includes', 'wp-content', basename( WP_CONTENT_DIR ) ], true ) || $this->is_allowed_root_file( $name ) ) {
+            return 0;
+        }
+        if ( file_exists( $dir . '/wp-includes/version.php' ) || self::is_whitelisted_path( $dir ) || ! glob( $dir . '/*.php' ) ) {
+            return 0; // another WordPress, approved by the owner, or nothing that can run
+        }
+        return $this->save_results( $dir, [ [
+            'pattern'     => 'unrecognized_root_folder',
+            'risk'        => 'Medium',
+            'description' => 'This folder with PHP files is not part of WordPress. If it is your own app, whitelist it.',
+            'confidence'  => 50,
+            'line_number' => 0,
+        ] ] );
+    }
+
+    /**
+     * True when the owner whitelisted this path. Paths are compared in one format, so it also
+     * works on Windows servers and when the site folder is a symbolic link.
+     *
+     * @param string $path Absolute path.
+     * @return bool
+     */
+    public static function is_whitelisted_path( $path ) {
+        $list = get_option( 'NEXURA_whitelisted_files', [] );
+        if ( empty( $list ) || ! is_array( $list ) ) {
+            return false;
+        }
+        $list = array_map( 'wp_normalize_path', array_filter( $list, 'is_string' ) );
+        $real = realpath( $path );
+        return in_array( wp_normalize_path( $path ), $list, true ) || ( $real && in_array( wp_normalize_path( $real ), $list, true ) );
+    }
+
+    /**
+     * True when the owner marked this database item as safe.
+     *
+     * @param string $pattern Finding name, which contains the option name or post ID.
+     * @return bool
+     */
+    public static function is_whitelisted_db_item( $pattern ) {
+        $list = get_option( 'NEXURA_whitelisted_files', [] );
+        return is_array( $list ) && in_array( 'db_item:' . sanitize_text_field( $pattern ), $list, true );
     }
 
     /**
@@ -815,6 +970,8 @@ class Scanner {
                 $current_file = $file_path;
                 $recent_files[] = "Discovering: " . str_replace( ABSPATH, '', $file_path );
                 
+                $issues += $this->check_root_folder( $file_path );
+
                 // Read immediate children only (Breadth-First)
                 try {
                     if ( is_dir( $file_path ) && is_readable( $file_path ) ) {
@@ -1085,37 +1242,16 @@ class Scanner {
             
             if ( $results ) {
                 foreach ( $results as $row ) {
-                    // Skip extremely large post contents (> 150KB) to prevent PCRE backtracking timeouts
-                    if ( strlen( $row->post_content ) > 150000 ) {
-                        continue;
-                    }
-                    
-                    // Check fast before full regex
-                    if ( strpbrk( $row->post_content, '<e' ) === false ) continue;
-                    
-                    // Posts table: ONLY check for specific web injection patterns.
-                    // Do NOT run cloud YARA signatures here â€” they match binary patterns and
-                    // generate thousands of false positives against legitimate post content.
-                    $trusted_iframe_hosts = '(?:youtube\.com|youtube-nocookie\.com|youtu\.be|player\.vimeo\.com|vimeo\.com|google\.com\/maps|maps\.google\.com|open\.spotify\.com|w\.soundcloud\.com|loom\.com|calendly\.com|facebook\.com\/plugins|instagram\.com|tiktok\.com|codepen\.io|docs\.google\.com)';
-                    $post_dangerous_patterns = [
-                        'eval_injection'   => [ 'keyword' => 'ev' . 'al(',   'regex' => '/\bev' . 'al\s*\(\s*(?:base64_decode|gzinflate|str_rot13)/i' ],
-                        'script_injection' => [ 'keyword' => '<script',  'regex' => '/<script[^>]*src=["\'][^"\']{10,}["\'][^>]*>/i' ],
-                        'iframe_injection' => [ 'keyword' => '<iframe',  'regex' => '/<iframe[^>]+src=["\']https?:\/\/(?!' . $trusted_iframe_hosts . ')(?!www\.' . $trusted_iframe_hosts . ')[^"\']{10,}["\'][^>]*>/i' ],
-                    ];
-
-                    foreach ( $post_dangerous_patterns as $check_key => $check ) {
-                        if ( stripos( $row->post_content, $check['keyword'] ) !== false ) {
-                            if ( preg_match( $check['regex'], $row->post_content ) ) {
-                                $findings[] = [
-                                    'pattern'     => 'Injected Code in Post ID ' . $row->ID . ': ' . $check_key,
-                                    'risk'        => 'High',
-                                    'description' => 'Dangerous code injection (' . $check_key . ') found in post ID ' . $row->ID . '.',
-                                    'confidence'  => 90,
-                                    'line_number' => 0
-                                ];
-                                break; // One finding per post is enough
-                            }
-                        }
+                    $found = Content_Inspector::inspect( $row->post_content );
+                    if ( $found ) {
+                        $high       = 'High' === $found['severity'];
+                        $findings[] = [
+                            'pattern'     => ( $high ? 'Injected Code' : 'Script to Review' ) . ' in Post ID ' . $row->ID . ': ' . $found['check'],
+                            'risk'        => $found['severity'],
+                            'description' => 'Check "' . $found['check'] . '" matched in post ID ' . $row->ID . ( '' !== $found['detail'] ? ' (' . $found['detail'] . ')' : '' ) . '.',
+                            'confidence'  => $high ? 90 : 50,
+                            'line_number' => 0
+                        ];
                     }
                 }
             }
@@ -1124,72 +1260,30 @@ class Scanner {
             
             if ( $results ) {
                 foreach ( $results as $row ) {
-                    // Skip extremely large option values (> 150KB) to prevent PCRE backtracking timeouts
-                    if ( strlen( $row->option_value ) > 150000 ) {
-                        continue;
-                    }
-                    
-                    if ( strpbrk( $row->option_value, '<e' ) === false ) continue;
-                    
-                    // Skip nexura options to prevent scanner from scanning its own signatures
-                    if ( stripos( $row->option_name, 'nexura_' ) === 0 || stripos( $row->option_name, '_transient_nexura_' ) === 0 ) {
-                        continue;
-                    }
-
-                    // Skip well-known WordPress core/plugin options that legitimately contain HTML, JS, or complex serialized data.
-                    // Scanning these causes a high rate of false positives (e.g., Elementor data, CSS, JS settings).
-                    static $safe_option_prefixes = [
-                        '_site_transient_feed_', '_transient_feed_', '_site_transient_dash_', '_transient_dash_',
-                        '_site_transient_browser_', '_site_transient_php_check_', '_site_transient_update_',
-                        'elementor', 'et_', 'wpforms', 'woocommerce', 'wp_user_roles',
-                        'widget_', 'sidebars_widgets', 'nav_menu', 'jetpack',
-                        'rankmath', 'rank_math', 'yoast', '_yoast', 'aioseo',
-                        'otter_', 'gutenberg', 'acf_', 'pods_', 'wpb_js',
-                        'redux_', 'theme_mods_', 'stylesheet', 'template',
-                        'cron', 'rewrite_rules', 'uninstall_plugins',
-                    ];
-                    $is_safe_option = false;
-                    foreach ( $safe_option_prefixes as $safe_prefix ) {
-                        if ( stripos( $row->option_name, $safe_prefix ) !== false ) {
-                            $is_safe_option = true;
-                            break;
-                        }
-                    }
-                    if ( $is_safe_option ) continue;
-
-                    // Options table: ONLY check for specific web injection patterns.
-                    // Do NOT run cloud YARA signatures here â€” they are designed for binary files
-                    // and will create thousands of false positives against serialized plugin data.
-                    $dangerous_patterns = [
-                        'eval_in_option'   => [ 'keyword' => 'ev' . 'al(',         'regex' => '/\bev' . 'al\s*\(\s*(?:base64_decode|gzinflate|str_rot13)/i' ],
-                        'script_injection' => [ 'keyword' => '<script',        'regex' => '/<script[^>]*>(?!\s*(?:type=["\']text\/javascript["\'])?)[^<]{20,}/i' ],
-                        'iframe_injection' => [ 'keyword' => '<iframe',        'regex' => '/<iframe[^>]+src=["\'][^"\']*["\'][^>]*>/i' ],
-                    ];
-
-                    foreach ( $dangerous_patterns as $check_key => $check ) {
-                        if ( stripos( $row->option_value, $check['keyword'] ) !== false ) {
-                            if ( preg_match( $check['regex'], $row->option_value ) ) {
-                                $findings[] = [
-                                    'pattern'     => 'Injected Code in Option: ' . $row->option_name,
-                                    'risk'        => 'High',
-                                    'description' => 'Dangerous code injection (' . $check_key . ') found in database option "' . $row->option_name . '".',
-                                    'confidence'  => 90,
-                                    'line_number' => 0
-                                ];
-                                break; // One finding per option is enough
-                            }
-                        }
+                    $found = self::inspect_option( $row->option_name, $row->option_value );
+                    if ( $found ) {
+                        $high       = 'High' === $found['severity'];
+                        $findings[] = [
+                            'pattern'     => ( $high ? 'Injected Code' : 'Script to Review' ) . ' in Option: ' . $row->option_name,
+                            'risk'        => $found['severity'],
+                            'description' => 'Check "' . $found['check'] . '" matched in database option "' . $row->option_name . '"' . ( '' !== $found['detail'] ? ' (' . $found['detail'] . ')' : '' ) . '.',
+                            'confidence'  => $high ? 90 : 50,
+                            'line_number' => 0
+                        ];
                     }
                 }
             }
         } elseif ( $table === 'advanced' ) {
             if ( class_exists( '\\Nexura_Security\\DB_Scanner' ) ) {
                 $db_scanner = new \Nexura_Security\DB_Scanner();
-                $findings = array_merge( $findings, $db_scanner->run_advanced_db_scan() );
+                // Posts and options are already covered by their own batches above.
+                $findings = array_merge( $findings, $db_scanner->run_advanced_db_scan( false ) );
             }
         }
         
-        return $findings;
+        return array_values( array_filter( $findings, function ( $finding ) {
+            return ! self::is_whitelisted_db_item( $finding['pattern'] );
+        } ) );
     }
 
     /**
@@ -1206,11 +1300,7 @@ class Scanner {
         }
 
         // Check if file is whitelisted
-        $whitelisted = get_option( 'NEXURA_whitelisted_files', [] );
-        if ( ! is_array( $whitelisted ) ) {
-            $whitelisted = [];
-        }
-        if ( in_array( $file_path, $whitelisted, true ) ) {
+        if ( self::is_whitelisted_path( $file_path ) ) {
             return $findings; // File is safe/ignored by user
         }
 
@@ -1253,6 +1343,20 @@ class Scanner {
      * @return bool
      */
     public static function is_empty_php_stub( $content ) {
+        // "<?php exit; ..." stops at once, so whatever follows (a saved token, a log) never runs.
+        $code = '';
+        foreach ( (array) @token_get_all( substr( (string) $content, 0, 1024 ) ) as $t ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+            if ( is_array( $t ) && in_array( $t[0], [ T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true ) ) {
+                continue;
+            }
+            $code .= is_array( $t ) ? ( T_EXIT === $t[0] ? 'exit' : trim( $t[1] ) ) : $t;
+            if ( strlen( $code ) > 20 ) {
+                break;
+            }
+        }
+        if ( preg_match( '/^<\\?php\\s*exit(?:\\(\\))?(?:;|\\?>)/', $code ) ) {
+            return true;
+        }
         if ( strlen( $content ) > 512 ) {
             return false;
         }
@@ -1327,27 +1431,14 @@ class Scanner {
 
         // 1. Root Directory Integrity Check (only for files inside ABSPATH)
         if ( strpos( wp_normalize_path( $file_path ), wp_normalize_path( ABSPATH ) ) === 0 ) {
-            $relative_path = str_replace( wp_normalize_path( ABSPATH ), '', wp_normalize_path( $file_path ) );
-            $relative_path = ltrim( $relative_path, '/' );
-            
-            // If it's not empty, get the top level item (file or folder in root)
-            if ( ! empty( $relative_path ) ) {
-                $parts = explode( '/', $relative_path );
-                $top_level = $parts[0];
-                
-                $standard_dirs = [ 'wp-admin', 'wp-includes', 'wp-content' ];
-                
-                // Check if top_level is not a standard dir and not an allowed root file
-                if ( ! in_array( $top_level, $standard_dirs, true ) && ! $this->is_allowed_root_file( $top_level ) ) {
-                    $is_rogue_dir = is_dir( ABSPATH . $top_level );
-                    $findings[] = [
-                        'pattern'     => 'rogue_root_item',
-                        'risk'        => 'High',
-                        'description' => $is_rogue_dir ? 'Unrecognized folder in WordPress root containing potentially dangerous files.' : 'Unrecognized file in WordPress root directory. May be a b-door.',
-                        'confidence'  => 100,
-                        'line_number' => 0
-                    ];
-                }
+            if ( $this->is_rogue_root_file( $file_path, $content ) ) {
+                $findings[] = [
+                    'pattern'     => 'rogue_root_item',
+                    'risk'        => 'High',
+                    'description' => 'Unrecognized file in WordPress root directory. May be a b-door.',
+                    'confidence'  => 80,
+                    'line_number' => 0
+                ];
             }
         }
 
@@ -1399,7 +1490,7 @@ class Scanner {
         
         if ( strpos( wp_normalize_path( $file_path ), wp_normalize_path( $upload_dir['basedir'] ) ) !== false ) {
             $suspicious_exts = array_merge( self::php_executable_extensions(), [ 'pl', 'cgi', 'py', 'js', 'exe', 'bat', 'sh', 'cmd' ] );
-            if ( in_array( $ext, $suspicious_exts, true ) && ! ( $is_php && self::is_empty_php_stub( $content ) ) ) {
+            if ( in_array( $ext, $suspicious_exts, true ) && ! ( $is_php && ( self::is_empty_php_stub( $content ) || File_Verifier::is_data_only_php( $content ) ) ) ) {
                 $findings[] = [
                     'pattern'     => 'suspicious_upload_ext: ' . $ext,
                     'risk'        => ( $ext === 'js' ) ? 'Medium' : 'High',
@@ -1519,11 +1610,14 @@ class Scanner {
 
         // 3b. Server config files (.htaccess / .user.ini) — persistence and SEO-spam tricks.
         $base_name = strtolower( basename( $file_path ) );
-        if ( in_array( $base_name, [ '.htaccess', '.user.ini', 'php.ini' ], true ) ) {
-            if ( preg_match( '/auto_(?:prepend|append)_file\s*[=\s]\s*["\']?[^\s"\'#]+/i', $content ) ) {
+        $is_backup = File_Verifier::is_config_backup( $base_name, $content );
+        if ( $is_backup || in_array( $base_name, [ '.htaccess', '.user.ini', 'php.ini' ], true ) ) {
+            // Every target is opened and checked. The loader of a real firewall is fine; a second
+            // line next to it, or a loader with extra code, is not.
+            if ( File_Verifier::get_unsafe_prepend_targets( $content ) ) {
                 $findings[] = [
                     'pattern'     => 'config_auto_prepend',
-                    'risk'        => 'Critical',
+                    'risk'        => $is_backup ? 'Medium' : 'Critical',
                     'description' => 'Server config forces a PHP file to run before every request (auto_prepend/append_file). Check that this file belongs to a trusted firewall.',
                     'confidence'  => 85,
                     'line_number' => 0,

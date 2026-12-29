@@ -233,8 +233,9 @@ class Global_Threat_Intel {
         $captcha_type = get_option( 'NEXURA_captcha_type', 'turnstile' );
 
         if ( empty( $site_key ) ) {
-            // No captcha set, show generic warning
-            wp_die( '<h1>Security Verification Required</h1><p>Your network traffic looks suspicious. The administrator has not configured a CAPTCHA. Please try again later.</p>', 'Verification Required', [ 'response' => 403 ] );
+            // Without a CAPTCHA the visitor could not prove anything. The list is not certain at this
+            // level, and one mobile address serves many people, so let them in.
+            return;
         }
 
         ob_start();

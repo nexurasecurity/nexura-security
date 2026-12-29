@@ -828,26 +828,56 @@ jQuery(document).ready(function($) {
             var $btn = $(e.target);
             var $results = $('#nexura-fim-results');
             
-            $btn.prop('disabled', true).text('Generating...');
-            $results.html('<p>Generating file hashes, this may take a moment...</p>');
-
-            $.ajax({
-                url: nexuraRestUrl('nexura/v1/fim/init'),
-                method: 'POST',
-                beforeSend: function(xhr) {
-                    xhr.setRequestHeader('X-WP-Nonce', NEXURA_ajax.nonce);
-                },
-                success: function(response) {
-                    if (response.success) {
-                        $results.html('<div class="notice notice-success inline"><p>' + response.data.message + '</p></div>');
-                    } else {
-                        $results.html('<div class="notice notice-error inline"><p>Failed to generate baseline.</p></div>');
-                    }
-                },
-                complete: function() {
-                    $btn.prop('disabled', false).text('Generate Baseline');
-                }
+            this.runSteps($btn, 'nexura/v1/fim/init', 'POST', 'Generating...', 'Generate Baseline', function(data) {
+                $results.html('<div class="notice notice-success inline"><p></p></div>').find('p').text(data.message);
             });
+        },
+
+        // The server works a few seconds at a time; ask again until it is done.
+        runSteps: function($btn, route, method, busy, label, onDone) {
+            var $results = $('#nexura-fim-results');
+            var $both = $('#nexura-generate-baseline, #nexura-check-integrity'); // one job at a time
+            var retries = 0;
+            var fail = function(text) {
+                $results.html('<div class="notice notice-error inline"><p></p></div>').find('p').text(text);
+                $both.prop('disabled', false);
+                $btn.text(label);
+            };
+            var next = function(isContinue) {
+                $.ajax({
+                    url: nexuraRestUrl(route),
+                    method: method,
+                    data: isContinue ? { 'continue': 1 } : {},
+                    beforeSend: function(xhr) {
+                        xhr.setRequestHeader('X-WP-Nonce', NEXURA_ajax.nonce);
+                    },
+                    success: function(response) {
+                        var data = (response && response.data) || {};
+                        retries = 0;
+                        if (!response || !response.success) {
+                            fail(data.error || data.message || 'The check failed.');
+                        } else if (data.status === 'processing') {
+                            $results.html('<p></p>').find('p').text('Reading files: ' + data.files + ' done...');
+                            next(true);
+                        } else {
+                            onDone(data);
+                            $both.prop('disabled', false);
+                            $btn.text(label);
+                        }
+                    },
+                    error: function() {
+                        if (retries++ < 2) {
+                            setTimeout(function() { next(isContinue); }, 3000);
+                        } else {
+                            fail('The server did not answer. Please try again.');
+                        }
+                    }
+                });
+            };
+            $both.prop('disabled', true);
+            $btn.text(busy);
+            $results.html('<p>Reading files...</p>');
+            next(false);
         },
 
         checkIntegrity: function(e) {
@@ -855,34 +885,20 @@ jQuery(document).ready(function($) {
             var $btn = $(e.target);
             var $results = $('#nexura-fim-results');
             
-            $btn.prop('disabled', true).text('Checking...');
-            $results.html('<p>Comparing current files to baseline...</p>');
-
-            $.ajax({
-                url: nexuraRestUrl('nexura/v1/fim/check'),
-                method: 'GET',
-                beforeSend: function(xhr) {
-                    xhr.setRequestHeader('X-WP-Nonce', NEXURA_ajax.nonce);
-                },
-                success: (response) => {
-                    if (response.success) {
-                        this.renderFIMResults(response.data);
-                    } else {
-                        $results.html('<div class="notice notice-error inline"><p>' + (response.data.error || 'Check failed.') + '</p></div>');
-                    }
-                },
-                complete: function() {
-                    $btn.prop('disabled', false).text('Check Integrity');
-                }
-            });
+            this.runSteps($btn, 'nexura/v1/fim/check', 'GET', 'Checking...', 'Check Integrity', this.renderFIMResults.bind(this));
         },
 
         renderFIMResults: function(data) {
             var $results = $('#nexura-fim-results');
             $results.html('');
             
+            var verified = data.verified ? '<p>' + parseInt(data.verified, 10) + ' changed files are identical to the official WordPress.org copies (normal updates), so they were accepted.</p>' : '';
+            var row = function(file, cls, label) {
+                return '<tr><td><code>' + $('<i>').text(file).html() + '</code></td><td class="' + cls + '">' + label + '</td></tr>';
+            };
+
             if (data.added.length === 0 && data.modified.length === 0 && data.deleted.length === 0) {
-                $results.html('<div class="notice notice-success inline"><p>All files match the baseline. No unauthorized changes detected.</p></div>');
+                $results.html('<div class="notice notice-success inline"><p>All files match the baseline. No unauthorized changes detected.</p></div>' + verified);
                 return;
             }
 
@@ -890,17 +906,17 @@ jQuery(document).ready(function($) {
             html += '<thead><tr><th>File Path</th><th>Status</th></tr></thead><tbody>';
 
             $.each(data.added, function(i, file) {
-                html += '<tr><td><code>' + file + '</code></td><td class="nexura-risk-high">Added</td></tr>';
+                html += row(file, 'nexura-risk-high', 'Added');
             });
             $.each(data.modified, function(i, file) {
-                html += '<tr><td><code>' + file + '</code></td><td class="nexura-risk-medium">Modified</td></tr>';
+                html += row(file, 'nexura-risk-medium', 'Modified');
             });
             $.each(data.deleted, function(i, file) {
-                html += '<tr><td><code>' + file + '</code></td><td class="nexura-risk-medium">Deleted</td></tr>';
+                html += row(file, 'nexura-risk-medium', 'Deleted');
             });
 
             html += '</tbody></table>';
-            $results.html(html);
+            $results.html(verified + html);
         }
     };
 
@@ -1455,6 +1471,9 @@ jQuery(document).ready(function($) {
                     xhr.setRequestHeader('X-WP-Nonce', NEXURA_ajax.nonce);
                 },
                 success: (response) => {
+                    if (response && response.kept) {
+                        alert(response.kept + ' file(s) were kept because your site uses them now.');
+                    }
                     this.closeModal();
                     $('#nexura-cleanup-modal').hide();
                     this.fetchResults(this.currentPage);

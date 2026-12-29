@@ -73,6 +73,8 @@ $NEXURA_circumference = 2 * 3.14159 * 65;
 $NEXURA_offset = $NEXURA_circumference - ( $NEXURA_score / 100 ) * $NEXURA_circumference;
 ?>
 
+<?php \Nexura_Security\Setup_Guide::render(); ?>
+
 <!-- ===== STATUS RIBBON ===== -->
 <div class="nexura-status-ribbon nexura-fade-in">
     <div class="nexura-metric-card <?php echo $NEXURA_score >= 80 ? 'safe' : ( $NEXURA_score >= 50 ? 'warning' : 'critical' ); ?>">
@@ -176,6 +178,23 @@ $NEXURA_offset = $NEXURA_circumference - ( $NEXURA_score / 100 ) * $NEXURA_circu
         
 
         
+        <?php
+        $nexura_cron_stopped = \Nexura_Security\Cron::overdue_since();
+        if ( $nexura_cron_stopped ) :
+            ?>
+            <div class="nexura-notification warning">
+                <span class="nexura-notification-icon"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></span>
+                <div class="nexura-notification-body">
+                    <div class="nexura-notification-title"><?php esc_html_e( 'Scheduled Scans Stopped', 'nexura-security' ); ?></div>
+                    <div class="nexura-notification-text">
+                        <?php
+                        /* translators: %s: date */
+                        echo esc_html( sprintf( __( 'WordPress background tasks (WP-Cron) have not run since %s. Daily scans and other scheduled tasks are waiting. Ask your host to call wp-cron.php every 5 minutes.', 'nexura-security' ), wp_date( get_option( 'date_format' ), $nexura_cron_stopped ) ) );
+                        ?>
+                    </div>
+                </div>
+            </div>
+        <?php endif; ?>
         <?php if ( $NEXURA_high_issues > 0 ) : ?>
             <div class="nexura-notification critical">
                 <span class="nexura-notification-icon"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg></span>
@@ -194,6 +213,36 @@ $NEXURA_offset = $NEXURA_circumference - ( $NEXURA_score / 100 ) * $NEXURA_circu
                     <div class="nexura-notification-text"><?php echo esc_html( $NEXURA_medium_issues ); ?> medium issue(s) detected during scan.</div>
                 </div>
                 <span class="nexura-notification-time">Recent</span>
+            </div>
+        <?php endif; ?>
+        <?php
+        $nexura_update_scan = get_option( \Nexura_Security\Update_Scan::LAST );
+        if ( is_array( $nexura_update_scan ) && ! empty( $nexura_update_scan['names'] ) ) :
+            $nexura_update_bad = (int) $nexura_update_scan['threats'];
+            ?>
+            <div class="nexura-notification <?php echo $nexura_update_bad ? 'critical' : 'safe'; ?>">
+                <span class="nexura-notification-icon"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h5M20 20v-5h-5M5.6 15a7 7 0 0011.9 2.5L20 15M4 9l2.5-2.5A7 7 0 0118.4 9"></path></svg></span>
+                <div class="nexura-notification-body">
+                    <div class="nexura-notification-title"><?php esc_html_e( 'Checked After Update', 'nexura-security' ); ?></div>
+                    <div class="nexura-notification-text">
+                        <?php
+                        echo esc_html( implode( ', ', array_slice( $nexura_update_scan['names'], 0, 5 ) ) . ': ' );
+                        if ( $nexura_update_bad ) {
+                            /* translators: %d: number of threats */
+                            echo esc_html( sprintf( _n( '%d threat found.', '%d threats found.', $nexura_update_bad, 'nexura-security' ), $nexura_update_bad ) );
+                        } else {
+                            /* translators: %s: number of files */
+                            echo esc_html( sprintf( __( '%s files, no threats found.', 'nexura-security' ), number_format_i18n( $nexura_update_scan['files'] ) ) );
+                        }
+                        ?>
+                    </div>
+                </div>
+                <span class="nexura-notification-time">
+                    <?php
+                    /* translators: %s: time span */
+                    echo esc_html( sprintf( __( '%s ago', 'nexura-security' ), human_time_diff( $nexura_update_scan['time'] ) ) );
+                    ?>
+                </span>
             </div>
         <?php endif; ?>
         <?php if ( $NEXURA_total_scanned > 0 ) : ?>

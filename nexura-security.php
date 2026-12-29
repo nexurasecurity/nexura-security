@@ -4,7 +4,7 @@
  * Plugin Name: Nexura Security – Malware Scanner, Firewall & 2FA
  * Plugin URI: https://wordpress.org/plugins/nexura-security/
  * Description: Enterprise-level WordPress security plugin with malware scanning, file integrity monitoring, vulnerability auditing, and Google Safe Browsing integration.
- * Version: 1.0.26
+ * Version: 1.0.27
  * Author: Nexura Security
  * Author URI: https://profiles.wordpress.org/nexurasecurity/
  * License: GPL-2.0+
@@ -51,6 +51,75 @@ if ( !function_exists( 'nsp_fs' ) ) {
 
     // Init Freemius.
     nsp_fs();
+    /**
+     * Licence plan ID when Freemius still reports the site itself as "Free", otherwise 0.
+     *
+     * Freemius keeps the plan of the site and the plan of its licence separately. With some licences
+     * (100% coupons, for example) the site stays on "Free", and a customer with a working licence
+     * would read "FREE" and "Upgrade" on the Account page.
+     *
+     * @return int
+     */
+    function nexura_fs_licensed_plan_id() {
+        $fs = nsp_fs();
+        if ( !$fs->is_registered() || $fs->is_trial() ) {
+            return 0;
+        }
+        $site = $fs->get_site();
+        $license = $fs->_get_license();
+        if ( !is_object( $site ) || !is_object( $license ) || !$license->is_active() || $license->is_expired() || $license->plan_id == $site->plan_id ) {
+            // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- IDs may be int or string.
+            return 0;
+        }
+        if ( 'free' !== $fs->get_plan_name() || !is_object( $fs->_get_plan_by_id( $license->plan_id ) ) ) {
+            return 0;
+        }
+        return (int) $license->plan_id;
+    }
+
+    /**
+     * Shows the plan of the licence while the Account page is printed. Display only: the site's own
+     * value is put back right after the page is rendered and is never saved.
+     *
+     * @param string $html Rendered page (template filter) or empty (actions).
+     * @return string
+     */
+    function nexura_fs_account_plan(  $html = ''  ) {
+        static $original = null;
+        $site = nsp_fs()->get_site();
+        if ( !is_object( $site ) ) {
+            return $html;
+        }
+        if ( null !== $original ) {
+            $site->plan_id = $original;
+            $original = null;
+        } elseif ( doing_action( 'in_admin_header' ) && nsp_fs()->is_admin_page( 'account' ) ) {
+            $plan_id = nexura_fs_licensed_plan_id();
+            if ( $plan_id ) {
+                $original = $site->plan_id;
+                $site->plan_id = (string) $plan_id;
+            }
+        }
+        return $html;
+    }
+
+    add_action(
+        'in_admin_header',
+        'nexura_fs_account_plan',
+        1,
+        0
+    );
+    nsp_fs()->add_filter( 'templates/account.php', 'nexura_fs_account_plan' );
+    add_action(
+        'in_admin_footer',
+        'nexura_fs_account_plan',
+        1,
+        0
+    );
+    // No "Upgrade" menu item for a customer whose licence works; "Change Plan" stays on the Account page.
+    nsp_fs()->add_filter( 'is_pricing_page_visible', function ( $visible ) {
+        return $visible && !nexura_fs_licensed_plan_id();
+    } );
     // Signal that SDK was initiated.
     do_action( 'nsp_fs_loaded' );
 }
@@ -74,7 +143,7 @@ add_action( 'admin_init', function () {
 // phpcs:enable
 // Define Constants
 if ( !defined( 'NEXURA_VERSION' ) ) {
-    define( 'NEXURA_VERSION', '1.0.26' );
+    define( 'NEXURA_VERSION', '1.0.27' );
 }
 if ( !defined( 'NEXURA_PLUGIN_DIR' ) ) {
     define( 'NEXURA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
@@ -188,6 +257,14 @@ nsp_fs()->add_action( 'after_plan_change', function () {
 if ( !function_exists( 'nexura_fs_uninstall' ) ) {
     function nexura_fs_uninstall() {
         global $wpdb;
+        // After switching from free to Pro (or back), the old copy is deleted while the other one
+        // protects the site. Its settings, schedules and quarantine must stay.
+        $active = array_merge( (array) get_option( 'active_plugins', array() ), array_keys( (array) get_site_option( 'active_sitewide_plugins', array() ) ) );
+        foreach ( $active as $plugin ) {
+            if ( 'nexura-security.php' === basename( (string) $plugin ) ) {
+                return;
+            }
+        }
         if ( get_option( 'NEXURA_delete_data_on_uninstall', '0' ) === '1' ) {
             // 1. Delete all options
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -200,7 +277,13 @@ if ( !function_exists( 'nexura_fs_uninstall' ) ) {
                 $wpdb->prefix . 'NEXURA_scan_results',
                 $wpdb->prefix . 'NEXURA_activity_logs',
                 $wpdb->prefix . 'NEXURA_threat_ips',
-                $wpdb->prefix . 'NEXURA_attack_logs'
+                $wpdb->prefix . 'NEXURA_attack_logs',
+                $wpdb->prefix . 'NEXURA_scan_queue',
+                $wpdb->prefix . 'NEXURA_recaptcha_logs',
+                $wpdb->prefix . 'NEXURA_audit_logs',
+                $wpdb->prefix . 'NEXURA_visitor_logs',
+                $wpdb->prefix . 'NEXURA_reinfection_guard',
+                $wpdb->prefix . 'nexura_asset_scan'
             ];
             foreach ( $tables as $table ) {
                 // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange
@@ -213,6 +296,9 @@ if ( !function_exists( 'nexura_fs_uninstall' ) ) {
         wp_clear_scheduled_hook( 'NEXURA_daily_gsb_check' );
         wp_clear_scheduled_hook( 'NEXURA_daily_malware_scan' );
         wp_clear_scheduled_hook( 'NEXURA_process_queue' );
+        wp_clear_scheduled_hook( 'NEXURA_scan_updated_files' );
+        wp_clear_scheduled_hook( 'NEXURA_fim_step' );
+        wp_clear_scheduled_hook( 'NEXURA_rescan_after_update' );
         wp_clear_scheduled_hook( 'NEXURA_pro_sync' );
         wp_clear_scheduled_hook( 'NEXURA_sync_threat_intel' );
         // 4. Delete log and quarantine directories

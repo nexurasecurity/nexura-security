@@ -3,7 +3,7 @@ Contributors: nexurasecurity, freemius
 Tags: security, malware scanner, malware removal, firewall, two factor authentication
 Requires at least: 5.8
 Tested up to: 7.2
-Stable tag: 1.0.26
+Stable tag: 1.0.27
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -145,15 +145,15 @@ Finds the hidden persistence tricks hackers use to bring malware back after clea
 To provide comprehensive security, Nexura Security connects to several trusted third-party services. **All connections are opt-in — nothing is sent automatically without your explicit action.** Here is a complete and transparent list:
 
 **1. Cloudflare Turnstile**
-*Used for:* Privacy-friendly CAPTCHA on login, registration, and comment forms to stop spam bots.
+*Used for:* Privacy-friendly CAPTCHA on login, registration, comment, and classic checkout forms to stop spam bots.
 *Data sent:* Browser fingerprint and interaction data (processed by Cloudflare, never stored by us).
-*When:* Only when you enable Turnstile in the Anti-Spam settings.
+*When:* Only when you enter Turnstile keys in Login Security → CAPTCHA.
 *Links:* [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/) | [Cloudflare Terms](https://www.cloudflare.com/website-terms/)
 
 **2. Google reCAPTCHA**
 *Used for:* Alternative CAPTCHA option for login and registration pages.
 *Data sent:* Browser data and interaction signals (processed by Google).
-*When:* Only when you enable Google reCAPTCHA in the Anti-Spam settings.
+*When:* Only when you enter reCAPTCHA keys in Login Security.
 *Links:* [Google Privacy Policy](https://policies.google.com/privacy) | [Google Terms](https://policies.google.com/terms)
 
 **3. HaveIBeenPwned API (Pwned Passwords)**
@@ -182,7 +182,7 @@ To provide comprehensive security, Nexura Security connects to several trusted t
 
 **7. WordPress.org API**
 *Used for:* Downloading official WordPress core file checksums for integrity scanning and official WordPress ZIP files for the Core Auto-Restore feature.
-*Data sent:* Your WordPress version number.
+*Data sent:* WordPress version; folder name and version of compared plugins and themes.
 *When:* During core file integrity checks or when Core Auto-Restore is triggered.
 *Links:* [WordPress Privacy Policy](https://wordpress.org/about/privacy/)
 
@@ -357,6 +357,32 @@ Yes. There are no restrictions on the number of sites you can protect with the f
 ---
 
 == Changelog ==
+
+= 1.0.27 =
+* **Critical Fix (Pro):** With WooCommerce Security switched on, error messages in the shop (such as "Email address is a required field") disappeared, and the classic checkout accepted orders with missing details.
+* **Critical Fix:** With CAPTCHA keys saved, the classic WooCommerce checkout refused every order, and customers could not log in or reset their password on the My Account page. The CAPTCHA is now shown on these forms and renewed after each mistake.
+* **Fix:** A CAPTCHA that is switched off, has no keys, or whose provider cannot be reached no longer blocks customers.
+* **Fix:** Google reCAPTCHA v3 no longer stops the WooCommerce login.
+* **Fix (Pro):** The card testing limit counts only failed payments. Forgotten fields and cash on delivery orders are never limited. It now also protects the block checkout.
+* **Fix (Pro):** Limits for coupons, registration, login and requests suit shops whose customers share one mobile network address, and end on time.
+* **Fix:** The firewall's request limit no longer blocks a whole busy shop behind an unknown proxy, and visitors with an uncertain reputation are not refused when no CAPTCHA is set up.
+* **Critical Fix:** About one of 160 ordinary pictures was refused on upload as "PHP inside media file", because three random bytes looked like a PHP tag. Real hidden code is still blocked.
+* **Critical Fix (Pro):** The unused image finder recognizes images in galleries of other plugins, variation galleries, WPBakery, Elementor, short descriptions, reviews, sliders, settings and theme files, and checks again before moving a file. It is also much faster in big shops.
+* **Critical Fix:** With Threat Intelligence switched on, ordinary files of paid plugins such as Elementor Pro were reported as "High" risk. Unsuitable cloud rules are now left out, and they never replace the built-in rules.
+* **Fix (Pro):** The Account page shows the plan of your license instead of "FREE" when a license is active, and the "Upgrade" menu item is hidden.
+* **Fix (Pro):** After a license ends, Pro pages show the upgrade page instead of staying at "Loading...".
+* **Scanner accuracy:** JavaScript files that page builders such as Essential Addons and Elementor keep in the uploads folder are no longer reported as "Suspicious Executable Upload". They are judged by their code: hidden code, card data theft and redirects are still reported. Old false alarms disappear after the update.
+* **Critical Fix:** Smart Scan and every plugin update could remove known threats from the list although the files were still infected. Known threats now stay until they are really gone. After this update, one full scan runs in the background.
+* **New:** Every plugin, theme or WordPress version is scanned shortly after it is installed or updated, and you get an email if it contains dangerous code.
+* **New:** File Integrity works by itself: it records a baseline, checks it daily in small steps that suit shared hosting, and emails you about PHP files that were added or changed outside a normal update. Files identical to the WordPress.org copy are accepted.
+* **New:** Email alert when Google Safe Browsing marks your site as unsafe, and a short setup guide on the dashboard of new sites.
+* **Fix:** The settings page showed email alerts as off although they were on, and saving the page switched them off. Please check this setting.
+* **Fix:** Deleting the free copy after switching to Pro no longer deletes settings, schedules and quarantined files.
+* **Performance:** About 20 fewer database queries on every page (WordPress 6.4 or newer).
+* **New:** CAPTCHA tab in Login Security.
+* **New:** The dashboard says so when WP-Cron has stopped and scheduled scans are waiting, instead of showing "Monitoring Active".
+* **Fix:** The firewall no longer leaves "failed to open stream" entries in the WooCommerce logs when its data files do not exist yet.
+* **Critical Fix:** With Force SSL on and a site address that starts with www, the domain without www answered "403 Forbidden". Both forms now work and lead to your site address, also behind Cloudflare and other proxies. Existing `.htaccess` rules are corrected automatically after the update.
 
 = 1.0.26 =
 * **Scanner accuracy:** Removed false alarms on Nexura's own data and firewall files, firewall loaders of other known security plugins, `.htaccess` backups, WordPress and Elementor caches with YouTube videos, files of other apps on the same hosting, and files that contain only `exit`. Old false alarms are removed automatically after the update.
@@ -556,62 +582,10 @@ Yes. There are no restrictions on the number of sites you can protect with the f
 * **Fix:** Shortened plugin short description to comply with 150-character limit.
 * **Enhancement:** SEO and metadata improvements for WordPress.org listing.
 
-= 1.0.8 =
-* **Enhancement:** Under-the-hood stability improvements and version synchronization.
-
-
-= 1.0.7 =
-* **New Feature:** Added a Nexura Security notifications icon to the WordPress admin bar (frontend and backend) to show active threat alerts.
-* **Enhancement:** The admin bar icon features a dropdown menu for quick access to all Nexura Security dashboard pages.
-
-
-= 1.0.6 =
-* **Enhancement:** Revamped the native WordPress dashboard widget to match the WordPress Site Health design with a dynamic security score ring.
-* **New Feature:** Added a "Protected by Nexura" dynamic marketing and page health badge at the top of the Publish meta box for pages and posts.
-
-
-= 1.0.5 =
-* **Critical Fix:** Fixed HTTP 500 error (Maximum execution time exceeded) during plugin activation by delaying the initial File Integrity Monitoring (FIM) and Google Safe Browsing scans by 1 hour.
-* **Critical Fix:** Fixed HTTP 500 error after plugin deactivation. The Web Application Firewall (WAF) `auto_prepend_file` directive is now correctly removed from `.htaccess` and `.user.ini` during deactivation.
-
-= 1.0.4 =
-* **New Feature:** Automated HTML security alert email when malware or threats are detected during a scan.
-* **Enhancement:** Email is rate-limited to max 1 per 24 hours to prevent inbox flooding.
-* **Enhancement:** Nexura Security branding logo added to alert email header.
-* **Enhancement:** Upgraded all alert notifications from plain text to fully styled HTML with CTA button.
-* **Fix:** Minor stability improvements and code hardening.
-
-= 1.0.3 =
-* **New Feature:** Automated HTML security alert emails — when malware is detected, the site admin receives a beautifully branded email with a full threat summary and dashboard link.
-* **Enhancement:** Security alert emails are rate-limited to a maximum of 1 email per 24 hours to prevent inbox flooding.
-* **Enhancement:** Upgraded all alert notifications from plain text to fully styled HTML with Nexura Security branding.
-* **Fix:** Minor stability improvements and code hardening.
-
-= 1.0.2 =
-* Stability improvements and performance optimizations.
-* Updated scanner signature database.
-* Improved compatibility with PHP 8.2.
-
-= 1.0.1 =
-* Initial release.
-* Deep recursive malware scanner with micro-batching architecture.
-* WordPress core file integrity monitoring.
-* Root directory integrity checker.
-* Two-Factor Authentication (2FA) with TOTP support.
-* Passwordless Magic Link login.
-* Brute-force attack protection with IP lockout.
-* Pwned Password checking via HaveIBeenPwned API (k-Anonymity).
-* Anti-spam protection with Cloudflare Turnstile and Google reCAPTCHA.
-* Cloud-based Threat Intelligence sync.
-* Google Safe Browsing integration.
-* One-click security hardening.
-* Database security scanner.
-* Database backup tool.
-* Real-time upload scanning.
-
----
-
 == Upgrade Notice ==
+
+= 1.0.27 =
+Important: known threats no longer disappear from the scan results, new versions of plugins are scanned after each update, and WooCommerce checkout, login and password reset work with CAPTCHA. Please check your email alert setting. Recommended for all users.
 
 = 1.0.26 =
 Important update: removes false malware alarms, makes Clean All safe, starts the firewall on sites where it did not run, and adds defense against automated and AI attack tools such as ARTEX. Recommended for all users.

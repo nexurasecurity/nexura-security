@@ -27,7 +27,7 @@ class Login_Protection {
     public function init() {
         add_filter( 'authenticate', [ $this, 'check_login_attempts' ], 30, 3 );
         add_action( 'wp_login_failed', [ $this, 'log_failed_attempt' ] );
-        add_action( 'xmlrpc_login_error', [ $this, 'log_failed_xmlrpc_attempt' ], 10, 2 );
+        add_filter( 'xmlrpc_login_error', [ $this, 'log_failed_xmlrpc_attempt' ], 10, 2 );
         add_filter( 'rest_authentication_errors', [ $this, 'track_rest_auth_failures' ], 999 );
 
         // Custom Login URL hooks
@@ -272,6 +272,7 @@ class Login_Protection {
         // user could be an object or string depending on the exact WP version, just log the attempt
         $username = is_object($user) ? $user->user_login : (string) $user;
         $this->log_failed_attempt( $username );
+        return $error;
     }
 
     /**

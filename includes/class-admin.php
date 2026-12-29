@@ -1090,7 +1090,11 @@ class Admin {
             }
         }
 
-        if ( file_exists( $file ) ) {
+        // The Pro package keeps its files when the licence ends; without the Pro code behind them
+        // these pages would only show "Loading...", so show the same page as the free version.
+        $is_pro_view = 0 === strpos( $file, NEXURA_PLUGIN_DIR . 'admin/views/pro/' );
+
+        if ( file_exists( $file ) && ( ! $is_pro_view || nexura_is_pro() ) ) {
             require NEXURA_PLUGIN_DIR . 'admin/views/partials/header.php';
             require $file;
             require NEXURA_PLUGIN_DIR . 'admin/views/partials/footer.php';

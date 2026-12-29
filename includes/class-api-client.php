@@ -92,7 +92,7 @@ class API_Client {
         if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) === 200 ) {
             $body = json_decode( wp_remote_retrieve_body( $response ), true );
             if ( ! empty( $body['success'] ) && ! empty( $body['data']['patterns'] ) ) {
-                $cloud_patterns = $body['data']['patterns'];
+                $cloud_patterns = self::usable_cloud_rules( $body['data']['patterns'] );
                 // Auto-generate static strings for Cloudflare patterns to speed up local scanning
                 foreach ( $cloud_patterns as &$data ) {
                     if ( ! empty( $data['pattern'] ) ) {
@@ -117,12 +117,38 @@ class API_Client {
                         }
                     }
                 }
-                return array_merge( $local_signatures, $cloud_patterns );
+                unset( $data );
+                // The bundled rules are tested with this version, so a cloud rule never replaces one of them.
+                return array_merge( $cloud_patterns, $local_signatures );
             }
         }
         
         // Return local fallback if API fails
         return $local_signatures;
+    }
+
+    /**
+     * Drops cloud rules that say nothing about a PHP or JavaScript file. Rules imported from YARA are
+     * one single text out of a rule that needs several texts together ("powershell", "%PDF", any
+     * base64 ending), so alone they match ordinary plugins. Only those that show code of a PHP web
+     * shell are kept.
+     *
+     * @param mixed $rules Rules from the cloud.
+     * @return array
+     */
+    private static function usable_cloud_rules( $rules ) {
+        $usable = [];
+        foreach ( (array) $rules as $key => $rule ) {
+            if ( ! is_array( $rule ) || empty( $rule['pattern'] ) || ! is_string( $rule['pattern'] ) ) {
+                continue;
+            }
+            $from_yara = isset( $rule['description'] ) && 0 === strpos( (string) $rule['description'], 'YARA Rule Match' );
+            if ( $from_yara && ! ( preg_match( '/web_?shell|php_web/i', (string) $key ) && preg_match( '/eval|assert|base64_decode|strrev/i', $rule['pattern'] ) ) ) {
+                continue;
+            }
+            $usable[ $key ] = $rule;
+        }
+        return $usable;
     }
 
     /**

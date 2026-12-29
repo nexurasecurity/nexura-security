@@ -46,7 +46,11 @@ $NEXURA_total_issues = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefi
         </div>
         <div class="nexura-topbar-actions">
             <span class="nexura-live-dot green"></span>
-            <span style="color: var(--nexura-green); font-size: 12px; font-weight: 600;">MONITORING ACTIVE</span>
+            <?php if ( \Nexura_Security\Cron::overdue_since() ) : ?>
+                <span style="color: #f59e0b; font-size: 12px; font-weight: 600;"><?php esc_html_e( 'SCHEDULED SCANS STOPPED', 'nexura-security' ); ?></span>
+            <?php else : ?>
+                <span style="color: var(--nexura-green); font-size: 12px; font-weight: 600;">MONITORING ACTIVE</span>
+            <?php endif; ?>
             <a href="<?php echo esc_url( admin_url( 'admin.php?page=nexura-malware-scan' ) ); ?>" class="nexura-btn nexura-btn-primary"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="vertical-align: text-bottom; margin-right: 4px;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7"></path></svg> Run Scan</a>
             <a href="<?php echo esc_url( admin_url( 'admin.php?page=nexura-google-safe-browsing' ) ); ?>" class="nexura-btn nexura-btn-secondary"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="vertical-align: text-bottom; margin-right: 4px;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg> Check GSB</a>
         </div>

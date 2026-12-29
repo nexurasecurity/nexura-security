@@ -478,7 +478,7 @@ if ( ! defined( 'ABSPATH' ) ) {
                         <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
                             <label class="nexura-switch" style="margin: 0;">
                                 <input type="hidden" name="NEXURA_enable_email_alerts" value="0">
-                                <input type="checkbox" id="NEXURA_enable_email_alerts" name="NEXURA_enable_email_alerts" value="1" <?php checked( '1', get_option( 'NEXURA_enable_email_alerts' ) ); ?> />
+                                <input type="checkbox" id="NEXURA_enable_email_alerts" name="NEXURA_enable_email_alerts" value="1" <?php checked( '1', get_option( 'NEXURA_enable_email_alerts', '1' ) ); ?> />
                                 <span class="nexura-slider nexura-round"></span>
                             </label>
                             <span><?php esc_html_e( 'Enable Email Alerts', 'nexura-security' ); ?></span>

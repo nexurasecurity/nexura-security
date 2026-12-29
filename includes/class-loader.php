@@ -13,9 +13,32 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Loader {
 
     /**
+     * Reads the settings that every page needs with one database query. WordPress otherwise
+     * asks the database separately for each setting that was never saved.
+     */
+    private static function prime_options() {
+        if ( ! function_exists( 'wp_prime_option_caches' ) ) {
+            return; // before WordPress 6.4: works as before
+        }
+        $options = [
+            '2fa_shortcode', 'brute_force_lockout', 'brute_force_max_attempts', 'captcha_site_key', 'captcha_type',
+            'custom_login_slug', 'disable_app_passwords', 'disable_file_editor', 'disable_user_enum', 'disable_xmlrpc',
+            'enable_idle_timeout', 'enable_magic_link', 'enable_pwned_check', 'enable_threat_intel', 'enable_waf',
+            'recaptcha_enabled', 'restrict_rest_api', 'sh_enable_all', 'show_last_login', 'wc_account_menu', 'wc_integration',
+        ];
+        if ( function_exists( 'nexura_is_pro' ) && nexura_is_pro() ) {
+            $options = array_merge( $options, [ 'enable_visitor_tracking', 'privacy_settings', 'rest_security', 'security_headers' ] );
+        }
+        wp_prime_option_caches( array_map( function ( $name ) {
+            return 'NEXURA_' . $name;
+        }, $options ) );
+    }
+
+    /**
      * Initializes the plugin components.
      */
     public function run() {
+        self::prime_options();
         require_once NEXURA_PLUGIN_DIR . 'includes/class-security-score.php';
         
         // Auto-run cleanup for upgrading users once
@@ -78,6 +101,7 @@ class Loader {
         if ( class_exists( 'Nexura_Security\Hardening' ) ) {
             $hardening = new Hardening();
             $hardening->apply_rules();
+            add_action( 'init', [ $hardening, 'upgrade_force_ssl_rules' ] );
             if ( is_admin() ) {
                 $hardening->init_hooks();
             }
@@ -92,6 +116,12 @@ class Loader {
 
         $cron = new Cron();
         $cron->init();
+
+        $update_scan = new Update_Scan();
+        $update_scan->init();
+
+        $setup_guide = new Setup_Guide();
+        $setup_guide->init();
 
         $security_headers = new Security_Headers();
         if ( method_exists( $security_headers, 'init' ) ) {

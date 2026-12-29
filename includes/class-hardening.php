@@ -157,6 +157,159 @@ class Hardening {
     }
 
     /**
+     * Builds the Force SSL rules: other hosts are refused, and http:// or the other
+     * www form of the domain is redirected to the address set in WordPress.
+     *
+     * @param string $home_url     Address of the site.
+     * @param string $site_url     Address of the WordPress files.
+     * @param bool   $is_multisite True when several sites share this .htaccess.
+     * @return string[] Lines for .htaccess, empty when the address cannot be used.
+     */
+    public static function force_ssl_rules( $home_url, $site_url, $is_multisite = false ) {
+        $host = strtolower( (string) wp_parse_url( $home_url, PHP_URL_HOST ) );
+
+        // A host with other characters cannot be compared with the Host header.
+        if ( ! preg_match( '/^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])$/', $host ) ) {
+            return [];
+        }
+
+        // The port belongs to the https:// address only when the site address is https:// itself.
+        $port     = (int) wp_parse_url( $home_url, PHP_URL_PORT );
+        $is_https = 'https' === strtolower( (string) wp_parse_url( $home_url, PHP_URL_SCHEME ) );
+        $target   = 'https://' . $host . ( $is_https && $port && 443 !== $port ? ':' . $port : '' );
+
+        $bare_host  = 0 === strpos( $host, 'www.' ) ? substr( $host, 4 ) : $host;
+        $other_host = $host === $bare_host ? 'www.' . $bare_host : $bare_host;
+        $any_port   = '(?::[0-9]+)?$ [NC]';
+        $rules      = [];
+
+        // Each rule gets its own block, so that [F] and [L] never skip the next one.
+        if ( $is_multisite ) {
+            // The sites of a network can have different domains. WordPress itself refuses unknown ones.
+            $target = 'https://%{HTTP_HOST}';
+        } else {
+            // Refuse other Host headers. Both www forms are allowed, whichever one is the site address.
+            $rules[] = '<IfModule mod_rewrite.c>';
+            $rules[] = 'RewriteEngine On';
+            $rules[] = 'RewriteCond %{HTTP_HOST} !^(?:www\.)?' . preg_quote( $bare_host ) . $any_port;
+            $rules[] = 'RewriteRule .* - [F,L]';
+            $rules[] = '</IfModule>';
+        }
+
+        // http:// to https://. Behind Cloudflare or another proxy %{HTTPS} can be off although the
+        // visitor uses https://; redirecting then would never end.
+        $rules[] = '<IfModule mod_rewrite.c>';
+        $rules[] = 'RewriteEngine On';
+        $rules[] = 'RewriteCond %{HTTPS} off';
+        $rules[] = 'RewriteCond %{HTTP:X-Forwarded-Proto} !^https [NC]';
+        $rules[] = 'RewriteCond %{HTTP:X-Forwarded-SSL} !^on$ [NC]';
+        $rules[] = 'RewriteCond %{HTTP:CloudFront-Forwarded-Proto} !^https [NC]';
+        $rules[] = 'RewriteCond %{HTTP:CF-Visitor} !https [NC]';
+        $rules[] = 'RewriteRule ^ ' . $target . '%{REQUEST_URI} [L,R=301]';
+        $rules[] = '</IfModule>';
+
+        // The other www form to the site address. Not when WordPress itself runs on that other form
+        // (login would break), nor when a proxy only changed the host on its way to this server.
+        $site_host = strtolower( (string) wp_parse_url( $site_url, PHP_URL_HOST ) );
+        if ( ! $is_multisite && $site_host === $host ) {
+            $rules[] = '<IfModule mod_rewrite.c>';
+            $rules[] = 'RewriteEngine On';
+            $rules[] = 'RewriteCond %{HTTP_HOST} ^' . preg_quote( $other_host ) . $any_port;
+            $rules[] = 'RewriteCond %{HTTP:X-Forwarded-Host} !^' . preg_quote( $host ) . ' [NC]';
+            $rules[] = 'RewriteRule ^ ' . $target . '%{REQUEST_URI} [L,R=301]';
+            $rules[] = '</IfModule>';
+        }
+
+        return $rules;
+    }
+
+    /**
+     * Replaces the Force SSL rules that earlier versions wrote. They answered 403 on the
+     * domain without www when the site address has www. Runs once after the update; everything
+     * else in .htaccess stays as it is.
+     */
+    public function upgrade_force_ssl_rules() {
+        // get_home_path() is only right inside wp-admin and wp-cron.php.
+        $script = isset( $_SERVER['SCRIPT_FILENAME'] ) ? basename( sanitize_text_field( wp_unslash( $_SERVER['SCRIPT_FILENAME'] ) ) ) : '';
+        if ( ! is_admin() && 'wp-cron.php' !== $script ) {
+            return;
+        }
+
+        if ( 2 === (int) get_option( 'NEXURA_force_ssl_rules_version' ) || get_transient( 'NEXURA_force_ssl_upgrade_wait' ) ) {
+            return;
+        }
+
+        if ( ! $this->is_rule_enabled( 'NEXURA_force_ssl' ) ) {
+            update_option( 'NEXURA_force_ssl_rules_version', 2, true ); // Rules written later are new ones.
+            return;
+        }
+
+        // Try again tomorrow if the file cannot be written now.
+        set_transient( 'NEXURA_force_ssl_upgrade_wait', 1, DAY_IN_SECONDS );
+
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        $file = get_home_path() . '.htaccess';
+        if ( ! file_exists( $file ) || self::replace_old_force_ssl_rules( $file ) ) {
+            update_option( 'NEXURA_force_ssl_rules_version', 2, true );
+            delete_transient( 'NEXURA_force_ssl_upgrade_wait' );
+        }
+    }
+
+    /**
+     * @param string $file Path of .htaccess.
+     * @return bool True when no old rules are left in the file.
+     */
+    private static function replace_old_force_ssl_rules( $file ) {
+        // phpcs:disable WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions
+        $content = @file_get_contents( $file );
+        if ( false === $content ) {
+            return false;
+        }
+
+        $old = '~<IfModule mod_rewrite\.c>\R'
+            . 'RewriteEngine On\R'
+            . 'RewriteCond %\{HTTP_HOST\} !\^\(www\\\\\.\)\?[^\s$]+\$ \[NC\]\R'
+            . 'RewriteRule \.\* - \[F,L\]\R'
+            . '</IfModule>\R'
+            . '<IfModule mod_rewrite\.c>\R'
+            . 'RewriteEngine On\R'
+            . 'RewriteCond %\{HTTPS\} off\R'
+            . 'RewriteRule \^\(\.\*\)\$ https://\S+%\{REQUEST_URI\} \[L,R=301\]\R'
+            . '</IfModule>~';
+        $rules = implode( "\n", self::force_ssl_rules( home_url(), site_url(), is_multisite() ) );
+        $new   = preg_replace_callback( $old, function () use ( $rules ) {
+            return $rules;
+        }, $content );
+        if ( null === $new ) {
+            return false;
+        }
+        if ( $new === $content ) {
+            return true;
+        }
+
+        // The file can be read-only (Server Lock); it gets its own permissions back below.
+        clearstatcache( true, $file );
+        $mode = @fileperms( $file );
+        @chmod( $file, 0644 );
+        $done = strlen( $new ) === @file_put_contents( $file, $new, LOCK_EX );
+        if ( $done ) {
+            $response = wp_remote_get( home_url(), [
+                'timeout'   => 5,
+                'sslverify' => false,
+            ] );
+            $done = is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) < 500;
+        }
+        if ( ! $done ) {
+            @file_put_contents( $file, $content, LOCK_EX );
+        }
+        if ( $mode ) {
+            @chmod( $file, $mode & 0777 );
+        }
+        // phpcs:enable
+        return $done;
+    }
+
+    /**
      * Rebuilds the .htaccess file with active security rules.
      */
     public function rebuild_htaccess_rules() {
@@ -204,28 +357,7 @@ class Hardening {
 
         // 7. Force SSL (HTTPS)
         if ( $this->is_rule_enabled( 'NEXURA_force_ssl' ) ) {
-            // Extract canonical host from WordPress home URL to prevent HTTP_HOST injection attacks.
-            $canonical_host = wp_parse_url( home_url(), PHP_URL_HOST );
-            
-            if ( $canonical_host ) {
-                // Escape dots for Apache regex (not preg_quote which uses PHP regex delimiters)
-                $escaped_host = str_replace( '.', '\.', $canonical_host );
-                
-                // Block #1 (separate IfModule): Reject requests with non-canonical Host header
-                $rules[] = '<IfModule mod_rewrite.c>';
-                $rules[] = 'RewriteEngine On';
-                $rules[] = 'RewriteCond %{HTTP_HOST} !^(www\.)?' . $escaped_host . '$ [NC]';
-                $rules[] = 'RewriteRule .* - [F,L]';
-                $rules[] = '</IfModule>';
-                
-                // Block #2 (separate IfModule): Force HTTPS using hardcoded canonical host
-                // Must be a separate block — [F,L] in Block #1 would short-circuit rules in same block
-                $rules[] = '<IfModule mod_rewrite.c>';
-                $rules[] = 'RewriteEngine On';
-                $rules[] = 'RewriteCond %{HTTPS} off';
-                $rules[] = 'RewriteRule ^(.*)$ https://' . $canonical_host . '%{REQUEST_URI} [L,R=301]';
-                $rules[] = '</IfModule>';
-            }
+            $rules = array_merge( $rules, self::force_ssl_rules( home_url(), site_url(), is_multisite() ) );
         }
 
         // 8. WAF & Auto-Restore (auto_prepend_file)

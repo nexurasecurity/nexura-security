@@ -36,8 +36,41 @@ class Login_Security {
         $current = defined( 'NEXURA_VERSION' ) ? NEXURA_VERSION : '0';
         if ( get_option( 'NEXURA_recaptcha_db_version' ) !== '1.0' || get_option( 'NEXURA_installed_version' ) !== $current ) {
             \Nexura_Security\Activator::activate();
+            self::upgrade_existing_site( (string) get_option( 'NEXURA_installed_version', '' ) );
             update_option( 'NEXURA_recaptcha_db_version', '1.0' );
             update_option( 'NEXURA_installed_version', $current, true );
+        }
+    }
+
+    /**
+     * One-time steps for sites that used an older version. New installations are left alone.
+     *
+     * @param string $from Version that was installed before; empty when unknown.
+     */
+    private static function upgrade_existing_site( $from ) {
+        $was_scanned = (int) get_option( 'NEXURA_last_completed_scan_time', 0 ) > 0;
+        $installed   = (int) get_option( 'NEXURA_installed_on', 0 );
+        $is_old_site = '' !== $from || $was_scanned || ( $installed > 0 && time() - $installed > DAY_IN_SECONDS );
+        if ( ! $is_old_site || ( '' !== $from && version_compare( $from, '1.0.27', '>=' ) ) ) {
+            return;
+        }
+
+        // Owners who already know the plugin do not need the guide for beginners.
+        if ( $was_scanned ) {
+            update_option( Setup_Guide::DONE, 1, false );
+
+            // Before 1.0.27, updates and Smart Scan could remove known threats from the list.
+            // One full scan in the background brings back whatever is still on the site.
+            update_option( 'NEXURA_last_full_scan_time', 0, false );
+            if ( ! wp_next_scheduled( 'NEXURA_rescan_after_update' ) ) {
+                wp_schedule_single_event( time() + 5 * MINUTE_IN_SECONDS, 'NEXURA_rescan_after_update' );
+            }
+        }
+
+        // The old baseline still lists every plugin update since it was made as a change.
+        $fim = new File_Integrity();
+        if ( $fim->has_baseline() ) {
+            update_option( File_Integrity::REBUILD, 1, false );
         }
     }
 

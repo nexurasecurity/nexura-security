@@ -20,9 +20,6 @@ class Real_Time_Scan {
         // Hook into file uploads
         add_filter( 'wp_handle_upload', [ $this, 'scan_uploaded_file' ] );
         
-        // Hook into plugin/theme updates or installs
-        add_action( 'upgrader_process_complete', [ $this, 'scan_after_upgrade' ], 10, 2 );
-
         // Hook into content changes
         add_action( 'save_post', [ $this, 'scan_post_content' ], 10, 3 );
         add_action( 'updated_option', [ $this, 'scan_option_value' ], 10, 3 );
@@ -49,7 +46,7 @@ class Real_Time_Scan {
             if ( in_array( $ext, $media_exts, true ) ) {
                 $content = @file_get_contents( $file_path );
                 if ( $content !== false ) {
-                    if ( strpos( $content, '<?php' ) !== false || strpos( $content, '<?=' ) !== false || stripos( $content, '<script' ) !== false ) {
+                    if ( Scanner::has_hidden_php( $content ) || stripos( $content, '<script' ) !== false ) {
                         wp_delete_file( $file_path ); // Physically remove the file to prevent execution
                         return [ 'error' => esc_html__( 'Nexura Shield: Upload blocked. Executable PHP/Script tags detected inside media file.', 'nexura-security' ) ];
                     }
@@ -65,16 +62,6 @@ class Real_Time_Scan {
             }
         }
         return $file;
-    }
-
-    /**
-     * Scans files extracted during plugin/theme upgrades.
-     */
-    public function scan_after_upgrade( $upgrader_object, $options ) {
-        // If a plugin/theme is updated or installed, we init a background scan.
-        if ( isset( $options['action'] ) && in_array( $options['action'], [ 'update', 'install' ] ) ) {
-            $this->scanner->init_scan();
-        }
     }
 
     /**

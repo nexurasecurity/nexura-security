@@ -9,7 +9,12 @@ if ( isset( $_POST['NEXURA_captcha_save'] ) && \Nexura_Security::can_manage_secu
     $site   = isset( $_POST['NEXURA_captcha_site_key'] ) ? sanitize_text_field( wp_unslash( $_POST['NEXURA_captcha_site_key'] ) ) : '';
     $secret = isset( $_POST['NEXURA_captcha_secret_key'] ) ? sanitize_text_field( wp_unslash( $_POST['NEXURA_captcha_secret_key'] ) ) : '';
     
+    $type   = 'recaptcha' === $type ? 'recaptcha' : 'turnstile';
+
     update_option( 'NEXURA_captcha_type', $type );
+    if ( '' !== $site && '' !== $secret ) {
+        update_option( 'NEXURA_enable_' . $type, '1' );
+    }
     update_option( 'NEXURA_captcha_site_key', $site );
     update_option( 'NEXURA_captcha_secret_key', $secret );
     echo '<div class="nexura-alert nexura-alert-success" style="margin-bottom: 20px; padding: 15px; background: #ecfdf5; color: #065f46; border-radius: 6px; border-left: 4px solid #10b981;"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="vertical-align: text-bottom;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg> Settings saved successfully.</div>';
@@ -22,7 +27,7 @@ $NEXURA_secret_key = get_option( 'NEXURA_captcha_secret_key', '' ); // phpcs:ign
 
 <div class="nexura-card nexura-fade-in">
     <h2><span class="nexura-card-icon"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h2v2H9V9zm4 0h2v2h-2V9zm-4 6h6v2H9v-2z"></path></svg></span> <?php esc_html_e( 'Human Verification Settings', 'nexura-security' ); ?></h2>
-    <p><?php esc_html_e( 'Configure Cloudflare Turnstile or Google reCAPTCHA to prevent bots from bypassing security blocks.', 'nexura-security' ); ?></p>
+    <p><?php esc_html_e( 'Shows a CAPTCHA on login, registration, password reset, comments and the classic WooCommerce checkout. Get free keys from Cloudflare or Google; without both keys nothing is shown. The block checkout is not changed.', 'nexura-security' ); ?></p>
 
     <form method="post" action="">
         <?php wp_nonce_field( 'NEXURA_captcha_nonce' ); ?>

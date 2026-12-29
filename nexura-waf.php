@@ -613,11 +613,16 @@ class NEXURA_Endpoint_WAF {
     const SUSPICION_WINDOW = 300;
     const TEMP_BLOCK_TIME  = 900;
 
+    /** Reads a file, or '' when there is none. A silenced warning would still show up in other plugins' error logs. */
+    private static function read_file( $file ) {
+        return is_file( $file ) ? (string) @file_get_contents( $file ) : '';
+    }
+
     /**
      * Small data files. They start with "exit", so their content is never shown on any web server.
      */
     private static function read_data( $name ) {
-        $raw = @file_get_contents( NEXURA_WAF_LOG_DIR . '/' . $name . '.php' );
+        $raw = self::read_file( NEXURA_WAF_LOG_DIR . '/' . $name . '.php' );
         $pos = is_string( $raw ) ? strpos( $raw, "\n" ) : false;
         $data = false === $pos ? null : json_decode( substr( $raw, $pos + 1 ), true );
         return is_array( $data ) ? $data : [];
@@ -718,7 +723,7 @@ class NEXURA_Endpoint_WAF {
     public static function get_blocked_ips() {
         $list = [];
         $now  = time();
-        $bans = json_decode( (string) @file_get_contents( NEXURA_WAF_LOG_DIR . '/banned_ips.json' ), true );
+        $bans = json_decode( self::read_file( NEXURA_WAF_LOG_DIR . '/banned_ips.json' ), true );
         foreach ( is_array( $bans ) ? $bans : [] as $ip => $since ) {
             if ( (int) $since + 2592000 > $now ) {
                 $list[ $ip ] = [ 'until' => (int) $since + 2592000, 'reason' => 'Repeated attacks' ];
@@ -745,7 +750,7 @@ class NEXURA_Endpoint_WAF {
         }
         foreach ( [ 'banned_ips', 'strikes' ] as $name ) {
             $file = NEXURA_WAF_LOG_DIR . '/' . $name . '.json';
-            $data = json_decode( (string) @file_get_contents( $file ), true );
+            $data = json_decode( self::read_file( $file ), true );
             if ( is_array( $data ) && isset( $data[ $ip ] ) ) {
                 unset( $data[ $ip ] );
                 @file_put_contents( $file, json_encode( $data ), LOCK_EX );
@@ -822,7 +827,7 @@ class NEXURA_Endpoint_WAF {
      */
     private function count_block( $country ) {
         $file  = NEXURA_WAF_LOG_DIR . '/waf_daily_stats.json';
-        $stats = json_decode( (string) @file_get_contents( $file ), true );
+        $stats = json_decode( self::read_file( $file ), true );
         $stats = is_array( $stats ) ? $stats : [];
         $day   = gmdate( 'Y-m-d' );
         $row   = $stats[ $day ] ?? [ 'total' => 0, 'countries' => [] ];
@@ -846,6 +851,9 @@ class NEXURA_Endpoint_WAF {
         if ( ! function_exists( 'apcu_fetch' ) ) {
             return false; // APCu unavailable — skip silently.
         }
+        // Behind an unknown proxy all visitors share one address; the normal limit would refuse a whole
+        // busy shop. Not unlimited, because an attacker can send such proxy headers too.
+        $limit = self::is_behind_unknown_proxy( $ip ) ? 10 * $this->rate_limit_hits : $this->rate_limit_hits;
 
         $key  = 'nexura_waf_rate_' . md5( $ip );
         $data = apcu_fetch( $key );
@@ -860,7 +868,7 @@ class NEXURA_Endpoint_WAF {
         $data['hits']++;
         apcu_store( $key, $data, max( 1, $this->rate_limit_window - ( $now - $data['start'] ) + 5 ) );
 
-        return $data['hits'] > $this->rate_limit_hits;
+        return $data['hits'] > $limit;
     }
 
     private function check_geo_block( $ip ) {

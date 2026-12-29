@@ -21,71 +21,102 @@ class Anti_Spam {
             wp_die( 'XML-RPC is disabled on this site.', 'Access Denied', [ 'response' => 403 ] );
         }
 
+        if ( '' === $this->get_type() ) {
+            return; // No keys, or the provider is switched off: never ask for something nobody can see.
+        }
+
         // Comment form protection
         if ( get_option( 'NEXURA_enable_comment_spam_protection', 1 ) ) {
             add_filter( 'comment_form_submit_field', [ $this, 'add_captcha_to_comment_form' ], 10, 2 );
             add_filter( 'pre_comment_on_post', [ $this, 'verify_comment_captcha' ] );
-            add_action( 'wp_enqueue_scripts', [ $this, 'enqueue_scripts' ] );
         }
 
         // WooCommerce Checkout Integration
         if ( class_exists( 'WooCommerce' ) && get_option( 'NEXURA_enable_woo_protection', 1 ) ) {
             add_action( 'woocommerce_review_order_before_submit', [ $this, 'add_captcha_to_woo_checkout' ] );
             add_action( 'woocommerce_checkout_process', [ $this, 'verify_woo_checkout_captcha' ] );
-            add_action( 'wp_enqueue_scripts', [ $this, 'enqueue_scripts' ] );
         }
 
-        // WordPress Login, Registration, and Password Recovery Protection
-        $site_key     = get_option( 'NEXURA_captcha_site_key', '' );
-        $captcha_type = get_option( 'NEXURA_captcha_type', 'turnstile' );
-        $is_provider_allowed = ( $captcha_type === 'turnstile' && get_option( 'NEXURA_enable_turnstile', '1' ) !== '0' )
-            || ( $captcha_type === 'recaptcha' && get_option( 'NEXURA_enable_recaptcha', '1' ) !== '0' );
-
-        if ( ! empty( $site_key ) && $is_provider_allowed ) {
-            add_action( 'login_form', [ $this, 'add_captcha_to_login_form' ] );
-            add_action( 'register_form', [ $this, 'add_captcha_to_login_form' ] );
-            add_action( 'lostpassword_form', [ $this, 'add_captcha_to_login_form' ] );
-            add_action( 'login_enqueue_scripts', [ $this, 'enqueue_login_scripts' ] );
-
-            add_filter( 'wp_authenticate_user', [ $this, 'verify_login_captcha' ], 20, 2 );
-            add_filter( 'registration_errors', [ $this, 'verify_registration_captcha' ], 10, 3 );
-            add_action( 'lostpassword_post', [ $this, 'verify_lostpassword_captcha' ] );
+        // Login, registration and password recovery, on wp-login.php and on the WooCommerce account page
+        foreach ( [ 'login_form', 'register_form', 'lostpassword_form', 'woocommerce_login_form', 'woocommerce_lostpassword_form' ] as $form ) {
+            add_action( $form, [ $this, 'add_captcha_to_login_form' ] );
         }
+        add_filter( 'wp_authenticate_user', [ $this, 'verify_login_captcha' ], 20, 2 );
+        add_filter( 'registration_errors', [ $this, 'verify_registration_captcha' ], 10, 3 );
+        add_action( 'lostpassword_post', [ $this, 'verify_lostpassword_captcha' ] );
     }
 
     /**
-     * Enqueue Turnstile/reCAPTCHA scripts on front-end pages.
+     * The provider in use: 'turnstile', 'recaptcha', or '' when it is switched off or a key is missing.
      */
-    public function enqueue_scripts() {
-        if ( ( is_singular() && comments_open() ) || ( function_exists('is_checkout') && is_checkout() ) ) {
-            $this->enqueue_captcha_library();
+    private function get_type() {
+        $type = get_option( 'NEXURA_captcha_type', 'turnstile' );
+        if ( ! in_array( $type, [ 'turnstile', 'recaptcha' ], true )
+            || ! get_option( 'NEXURA_captcha_site_key', '' ) || ! get_option( 'NEXURA_captcha_secret_key', '' )
+            || '0' === (string) get_option( 'NEXURA_enable_' . $type, '1' ) ) {
+            return '';
         }
+        return $type;
     }
 
     /**
-     * Enqueue Turnstile/reCAPTCHA scripts on the login page.
+     * True for the forms that show our CAPTCHA. Log-in forms of other plugins cannot show it; there
+     * the limit on failed attempts protects the site.
      */
-    public function enqueue_login_scripts() {
-        $this->enqueue_captcha_library();
+    private function is_own_form( $woocommerce_field ) {
+        return ( isset( $GLOBALS['pagenow'] ) && 'wp-login.php' === $GLOBALS['pagenow'] ) || isset( $_POST[ $woocommerce_field ] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
     }
 
     /**
-     * Helper to load the appropriate CAPTCHA JavaScript library.
+     * One CAPTCHA box, together with the script that draws it.
      */
-    private function enqueue_captcha_library() {
-        $site_key = get_option( 'NEXURA_captcha_site_key', '' );
-        if ( empty( $site_key ) ) {
+    private function get_box() {
+        $type = $this->get_type();
+        $this->enqueue_captcha_library( $type );
+        return '<div class="nexura-captcha ' . ( 'turnstile' === $type ? 'cf-turnstile' : 'g-recaptcha' ) . '" data-sitekey="' . esc_attr( get_option( 'NEXURA_captcha_site_key', '' ) ) . '"></div>';
+    }
+
+    /**
+     * Loads the provider's script. We draw the boxes ourselves, because WooCommerce replaces the
+     * payment section after loading and the provider would not notice the new, empty box.
+     */
+    private function enqueue_captcha_library( $type ) {
+        if ( wp_script_is( 'nexura-captcha', 'enqueued' ) ) {
             return;
         }
-
-        $type = get_option( 'NEXURA_captcha_type', 'turnstile' );
-        if ( $type === 'turnstile' && get_option( 'NEXURA_enable_turnstile', '1' ) !== '0' ) {
-            wp_enqueue_script( 'nexura-turnstile', 'https://challenges.cloudflare.com/turnstile/v0/api.js', [], NEXURA_VERSION, true ); // phpcs:ignore PluginCheck.CodeAnalysis.EnqueuedResourceOffloading.OffloadedContent
-        } elseif ( $type === 'recaptcha' && get_option( 'NEXURA_enable_recaptcha', '1' ) !== '0' ) {
-            // google.com/recaptcha is only loaded when the administrator has explicitly
-            // configured reCAPTCHA as the CAPTCHA provider — 100% opt-in.
-            wp_enqueue_script( 'nexura-recaptcha', 'https://www.google.com/recaptcha/api.js', [], NEXURA_VERSION, true ); // phpcs:ignore PluginCheck.CodeAnalysis.EnqueuedResourceOffloading.OffloadedContent
+        if ( 'turnstile' === $type ) {
+            $url = 'https://challenges.cloudflare.com/turnstile/v0/api.js'; // phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent
+        } else {
+            // Only when the administrator chose reCAPTCHA and entered keys (opt-in).
+            $url = 'https://www.google.com/recaptcha/api.js';
         }
+        // phpcs:ignore PluginCheck.CodeAnalysis.EnqueuedResourceOffloading.OffloadedContent, WordPress.WP.EnqueuedResourceParameters.MissingVersion -- The provider does not accept extra parameters.
+        wp_enqueue_script( 'nexura-captcha', $url . '?render=explicit&onload=nexuraCaptchaDraw', [], null, true );
+        wp_add_inline_script(
+            'nexura-captcha',
+            "(function(){
+                var boxes = [];
+                function api(){ return " . ( 'turnstile' === $type ? 'window.turnstile' : 'window.grecaptcha' ) . "; }
+                window.nexuraCaptchaDraw = function(){
+                    if ( ! api() || ! api().render ) { return; }
+                    document.querySelectorAll( '.nexura-captcha' ).forEach( function( el ){
+                        if ( el.nexuraDrawn ) { return; }
+                        el.nexuraDrawn = true;
+                        boxes.push( { el: el, id: api().render( el, { sitekey: el.getAttribute( 'data-sitekey' ) } ) } );
+                    } );
+                };
+                function reset(){
+                    boxes = boxes.filter( function( b ){ return document.body.contains( b.el ); } );
+                    boxes.forEach( function( b ){ api().reset( b.id ); } );
+                }
+                document.addEventListener( 'DOMContentLoaded', function(){
+                    if ( ! window.jQuery ) { return; }
+                    // A code can be used once, so every failed order needs a new one
+                    window.jQuery( document.body ).on( 'updated_checkout', window.nexuraCaptchaDraw ).on( 'checkout_error', reset );
+                } );
+            })();",
+            'before'
+        );
     }
 
     /**
@@ -96,90 +127,54 @@ class Anti_Spam {
             return $submit_field;
         }
 
-        $site_key = get_option( 'NEXURA_captcha_site_key', '' );
-        if ( empty( $site_key ) ) {
-            return $submit_field;
-        }
-
-        $type = get_option( 'NEXURA_captcha_type', 'turnstile' );
-        $captcha_html = '<div style="margin-bottom: 15px;">';
-        
-        if ( $type === 'turnstile' ) {
-            $captcha_html .= '<div class="cf-turnstile" data-sitekey="' . esc_attr( $site_key ) . '"></div>';
-        } elseif ( $type === 'recaptcha' ) {
-            $captcha_html .= '<div class="g-recaptcha" data-sitekey="' . esc_attr( $site_key ) . '"></div>';
-        }
-        
-        $captcha_html .= '</div>';
-
-        return $captcha_html . $submit_field;
+        return '<div style="margin-bottom: 15px;">' . $this->get_box() . '</div>' . $submit_field;
     }
 
     /**
      * Appends Turnstile/reCAPTCHA to the login, register, and lost password forms.
      */
     public function add_captcha_to_login_form() {
-        $site_key = get_option( 'NEXURA_captcha_site_key', '' );
-        if ( empty( $site_key ) ) {
-            return;
-        }
-
-        $type = get_option( 'NEXURA_captcha_type', 'turnstile' );
-        echo '<div style="margin-bottom: 15px; display: flex; justify-content: center;">';
-        if ( $type === 'turnstile' ) {
-            echo '<div class="cf-turnstile" data-sitekey="' . esc_attr( $site_key ) . '"></div>';
-        } elseif ( $type === 'recaptcha' ) {
-            echo '<div class="g-recaptcha" data-sitekey="' . esc_attr( $site_key ) . '"></div>';
-        }
-        echo '</div>';
+        echo '<div style="margin-bottom: 15px; display: flex; justify-content: center;">' . wp_kses_post( $this->get_box() ) . '</div>';
     }
 
     /**
      * Shared helper to verify Turnstile/reCAPTCHA token.
      *
-     * @return bool True if valid or not configured, false otherwise.
+     * @return bool True if valid, not configured, or the provider cannot be reached.
      */
     private function verify_captcha_token() {
-        $site_key = get_option( 'NEXURA_captcha_site_key', '' );
-        $secret = get_option( 'NEXURA_captcha_secret_key', '' );
-
-        if ( empty( $site_key ) || empty( $secret ) ) {
-            return true; // Pass if key setup is incomplete
+        $type = $this->get_type();
+        if ( '' === $type ) {
+            return true;
         }
 
-        $type = get_option( 'NEXURA_captcha_type', 'turnstile' );
-        $is_valid = false;
-
-        if ( $type === 'turnstile' && isset( $_POST['cf-turnstile-response'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
-            // phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent
-            $response = wp_remote_post( 'https://challenges.cloudflare.com/turnstile/v0/siteverify', [
-                'body' => [
-                    'secret'   => $secret,
-                    'response' => sanitize_text_field( wp_unslash( $_POST['cf-turnstile-response'] ) ), // phpcs:ignore WordPress.Security.NonceVerification.Missing
-                    'remoteip' => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : ''
-                ]
-            ] );
-            if ( ! is_wp_error( $response ) ) {
-                $body = json_decode( wp_remote_retrieve_body( $response ), true );
-                $is_valid = ! empty( $body['success'] );
-            }
-        } elseif ( $type === 'recaptcha' && isset( $_POST['g-recaptcha-response'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
-            // google.com/recaptcha/api/siteverify is called only when reCAPTCHA is the
-            // administrator-chosen CAPTCHA provider. This is a fully opt-in external service.
-            $response = wp_remote_post( 'https://www.google.com/recaptcha/api/siteverify', [
-                'body' => [
-                    'secret'   => $secret,
-                    'response' => sanitize_text_field( wp_unslash( $_POST['g-recaptcha-response'] ) ), // phpcs:ignore WordPress.Security.NonceVerification.Missing
-                    'remoteip' => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : ''
-                ]
-            ] );
-            if ( ! is_wp_error( $response ) ) {
-                $body = json_decode( wp_remote_retrieve_body( $response ), true );
-                $is_valid = ! empty( $body['success'] );
-            }
+        $field = 'turnstile' === $type ? 'cf-turnstile-response' : 'g-recaptcha-response';
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing
+        $token = isset( $_POST[ $field ] ) ? sanitize_text_field( wp_unslash( $_POST[ $field ] ) ) : '';
+        if ( '' === $token ) {
+            return false;
         }
 
-        return $is_valid;
+        // Called only for the provider the administrator chose (opt-in).
+        $url = 'turnstile' === $type
+            ? 'https://challenges.cloudflare.com/turnstile/v0/siteverify' // phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent
+            : 'https://www.google.com/recaptcha/api/siteverify';
+
+        $response = wp_remote_post( $url, [
+            'body' => [
+                'secret'   => get_option( 'NEXURA_captcha_secret_key', '' ),
+                'response' => $token,
+                'remoteip' => Attack_Logger::get_client_ip(),
+            ],
+        ] );
+
+        // The provider is down or this server cannot reach it: customers must still be able to order.
+        if ( is_wp_error( $response ) || (int) wp_remote_retrieve_response_code( $response ) >= 500 ) {
+            return true;
+        }
+
+        $body = json_decode( wp_remote_retrieve_body( $response ), true );
+        return ! empty( $body['success'] );
     }
 
     /**
@@ -203,8 +198,17 @@ class Anti_Spam {
      * Verifies CAPTCHA during WooCommerce checkout.
      */
     public function verify_woo_checkout_captcha() {
+        // Some checkout templates leave out the place where the box is shown.
+        if ( ! WC()->session || ! WC()->session->get( 'nexura_captcha_shown' ) ) {
+            return;
+        }
+        // Express buttons (Apple Pay, PayPal) order through their own address, without this form.
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        if ( isset( $_GET['wc-ajax'] ) && 'checkout' !== $_GET['wc-ajax'] ) {
+            return;
+        }
         if ( ! $this->verify_captcha_token() ) {
-            wc_add_notice( __( 'Security check failed. Please verify that you are human.', 'nexura-security' ), 'error' );
+            wc_add_notice( __( 'Please confirm that you are human and place the order again.', 'nexura-security' ), 'error' );
         }
     }
 
@@ -216,7 +220,7 @@ class Anti_Spam {
             return $user;
         }
 
-        if ( is_wp_error( $user ) ) {
+        if ( is_wp_error( $user ) || ! $this->is_own_form( 'woocommerce-login-nonce' ) ) {
             return $user;
         }
 
@@ -231,7 +235,7 @@ class Anti_Spam {
      * Verifies CAPTCHA on registration errors check.
      */
     public function verify_registration_captcha( $errors, $sanitized_user_login, $user_email ) {
-        if ( ! $this->verify_captcha_token() ) {
+        if ( $this->is_own_form( '' ) && ! $this->verify_captcha_token() ) {
             $errors->add( 'captcha_failed', '<strong>Nexura Security:</strong> Human verification failed. Please try again.' );
         }
         return $errors;
@@ -240,13 +244,9 @@ class Anti_Spam {
     /**
      * Verifies CAPTCHA on lost password form submit.
      */
-    public function verify_lostpassword_captcha() {
-        if ( ! $this->verify_captcha_token() ) {
-            wp_die(
-                '<strong>Nexura Security:</strong> Human verification failed. Please go back and try again.',
-                'Security Check Failed',
-                [ 'response' => 403, 'back_link' => true ]
-            );
+    public function verify_lostpassword_captcha( $errors = null ) {
+        if ( $errors instanceof \WP_Error && $this->is_own_form( 'wc_reset_password' ) && ! $this->verify_captcha_token() ) {
+            $errors->add( 'captcha_failed', '<strong>Nexura Security:</strong> Human verification failed. Please try again.' );
         }
     }
 
@@ -254,16 +254,9 @@ class Anti_Spam {
      * Renders Turnstile/reCAPTCHA for WooCommerce Checkout.
      */
     public function add_captcha_to_woo_checkout() {
-        $site_key = get_option( 'NEXURA_captcha_site_key', '' );
-        if ( empty( $site_key ) ) return;
-
-        $type = get_option( 'NEXURA_captcha_type', 'turnstile' );
-        echo '<div class="nexura-woo-captcha" style="margin: 20px 0; display:flex; justify-content:center;">';
-        if ( $type === 'turnstile' ) {
-            echo '<div class="cf-turnstile" data-sitekey="' . esc_attr( $site_key ) . '"></div>';
-        } elseif ( $type === 'recaptcha' ) {
-            echo '<div class="g-recaptcha" data-sitekey="' . esc_attr( $site_key ) . '"></div>';
+        if ( WC()->session ) {
+            WC()->session->set( 'nexura_captcha_shown', 1 );
         }
-        echo '</div>';
+        echo '<div class="nexura-woo-captcha" style="margin: 20px 0; display:flex; justify-content:center;">' . wp_kses_post( $this->get_box() ) . '</div>';
     }
 }

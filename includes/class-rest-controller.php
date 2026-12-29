@@ -436,18 +436,30 @@ class Rest_Controller extends WP_REST_Controller {
      * Generate FIM Baseline.
      */
     public function fim_generate_baseline( $request ) {
-        $fim = new File_Integrity();
-        $response = $fim->generate_baseline();
-        return rest_ensure_response( [ 'success' => $response['success'], 'data' => $response ] );
+        return $this->run_fim_request( 'baseline', $request );
+    }
+
+    /**
+     * Runs a file integrity job in steps of a few seconds; the browser asks again until it is done.
+     */
+    private function run_fim_request( $mode, $request ) {
+        $fim     = new File_Integrity();
+        $running = $fim->running();
+        if ( 'check' === $mode && ! $fim->has_baseline() ) {
+            return rest_ensure_response( [ 'success' => false, 'data' => [ 'error' => 'No baseline found. Please generate one first.' ] ] );
+        }
+        if ( ! $request->get_param( 'continue' ) || ! $running || $running['mode'] !== $mode || 'manual' !== $running['source'] ) {
+            $fim->start( $mode );
+        }
+        $response = $fim->step( min( 10, Folder_Walker::safe_seconds() ) );
+        return rest_ensure_response( [ 'success' => ! isset( $response['error'] ) && ( ! isset( $response['success'] ) || $response['success'] ), 'data' => $response ] );
     }
 
     /**
      * Check FIM against baseline.
      */
     public function fim_check_integrity( $request ) {
-        $fim = new File_Integrity();
-        $response = $fim->check_integrity();
-        return rest_ensure_response( [ 'success' => !isset($response['error']), 'data' => $response ] );
+        return $this->run_fim_request( 'check', $request );
     }
 
     /**

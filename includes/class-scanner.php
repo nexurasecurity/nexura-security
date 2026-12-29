@@ -119,8 +119,8 @@ class Scanner {
         if ( ! empty( $results ) ) {
             $deleted_count = 0;
             foreach ( $results as $row ) {
-                if ( strpos( $row->file_path, 'db_scan:' ) === 0 ) {
-                    continue;
+                if ( preg_match( '/^(?:db_scan|option|post_id|user_id):/', $row->file_path ) ) {
+                    continue; // found in the database, not in a file
                 }
                 
                 if ( ! file_exists( $row->file_path ) ) {
@@ -139,14 +139,53 @@ class Scanner {
     }
 
     /**
+     * Safety net for rules that arrive from the cloud: a rule that matches an original, unmodified
+     * WordPress file would also flag ordinary plugins, so it is left out of this scan.
+     *
+     * @param mixed $rules Rules for this scan.
+     * @return array
+     */
+    private function drop_rules_matching_clean_files( $rules ) {
+        $rules   = (array) $rules;
+        $bundled = ( new Malware_Signatures() )->get_malware_patterns();
+        $cloud   = array_diff_key( $rules, $bundled );
+        if ( ! $cloud ) {
+            return $rules;
+        }
+        $files = [ 'js/jquery/jquery.min.js', 'js/plupload/moxie.min.js', 'js/underscore.min.js', 'js/dist/components.min.js', 'functions.php', 'formatting.php', 'class-wp-customize-control.php', 'class-wpdb.php', 'PHPMailer/PHPMailer.php', 'load.php' ];
+        foreach ( $files as $file ) {
+            $path = ABSPATH . WPINC . '/' . $file;
+            if ( ! is_readable( $path ) || ! $this->verify_core_checksum( $path ) ) {
+                continue; // only a file that is proven to be original can judge a rule
+            }
+            $content = (string) file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+            foreach ( $cloud as $key => $rule ) {
+                $pattern = is_array( $rule ) && isset( $rule['pattern'] ) && is_string( $rule['pattern'] ) ? $rule['pattern'] : '';
+                if ( '' !== $pattern && ! in_array( $pattern[0], [ '/', '#', '~' ], true ) ) {
+                    $pattern = '/' . str_replace( '/', '\/', $pattern ) . '/i';
+                }
+                if ( '' === $pattern || @preg_match( $pattern, $content ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+                    unset( $cloud[ $key ], $rules[ $key ] );
+                }
+            }
+        }
+        return $rules;
+    }
+
+    /**
      * Initializes the scan by building the queue.
      *
      * @return array Initial status.
      */
     public function init_scan() {
-        // Clear previous results
         global $wpdb;
-        $table_name = $wpdb->prefix . 'NEXURA_scan_results';
+
+        // Files with a known problem are always checked again, and first. Smart Scan skips unchanged
+        // files, so without this list a threat that was found before would silently disappear.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $known_files = (array) $wpdb->get_col( "SELECT DISTINCT file_path FROM {$wpdb->prefix}NEXURA_scan_results WHERE file_path NOT LIKE 'db\\_scan:%' LIMIT 5000" );
+
+        // Clear previous results
         $wpdb->query("TRUNCATE TABLE {$wpdb->prefix}NEXURA_scan_results"); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
         // Phase 7: Download Ghost Engine from Cloud
@@ -166,7 +205,7 @@ class Scanner {
 
         // --- PROPRIETARY SIGNATURE PROTECTION ---
         // Fetch signatures from Cloudflare and save to a hidden temporary file (.NEXURA_signatures.json)
-        $cloud_sigs = $this->api_client->get_cloud_signatures();
+        $cloud_sigs = $this->drop_rules_matching_clean_files( $this->api_client->get_cloud_signatures() );
         if ( ! empty( $cloud_sigs ) ) {
             if ( is_array( $learned_sigs ) ) {
                 foreach ( $learned_sigs as $p ) {
@@ -216,6 +255,11 @@ class Scanner {
 
         $items_queue = [];
         $scan_roots  = [];
+        foreach ( $known_files as $known_file ) {
+            if ( is_file( $known_file ) ) {
+                $items_queue[] = [ 'path' => $known_file, 'type' => 'file' ];
+            }
+        }
         foreach ( $directories as $dir ) {
             $norm = untrailingslashit( wp_normalize_path( $dir ) );
             if ( is_dir( $dir ) && ! in_array( $norm, $scan_roots, true ) ) {
@@ -601,6 +645,43 @@ class Scanner {
     }
 
     /**
+     * Judges a JavaScript file in the uploads folder by its code. Page builders (Elementor, Essential
+     * Addons ...) keep generated scripts there, so the place alone says nothing: a script cannot run
+     * on the server. Hidden code, stolen card data and redirects still have to be looked at.
+     *
+     * @param string $content File content.
+     * @return bool
+     */
+    public static function is_suspicious_script( $content ) {
+        $rules = [
+            '/<\?php|<\?=\s*[$@`(]|^#!/i',                                                    // Server code in a script file
+            '/child_process|ActiveXObject\s*\(\s*[\'"](?:WScript|Scripting)/i',              // Runs programs
+            '/(?:_0x[a-f0-9]{4,}\b.{0,400}?){5}/is',                                           // Obfuscator names
+            '/\beval\s*\(\s*(?:function\s*\(\s*p\s*,\s*a\s*,\s*c|atob|unescape|decodeURIComponent|String\.fromCharCode|\[)/i',
+            '/document\.write(?:ln)?\s*\(\s*(?:atob|unescape|decodeURIComponent|String\.fromCharCode)/i',
+            '/\batob\s*\(\s*[\'"][A-Za-z0-9+\/=]{16,}[\'"]/',                               // Hidden text
+            '/fromCharCode\s*\(\s*(?:(?:0x[a-f0-9]+|\d+)\s*,\s*){10,}/i',
+            '/(?:\\\\x[0-9a-f]{2}){12,}/i',
+        ];
+        foreach ( $rules as $rule ) {
+            if ( preg_match( $rule, $content ) ) {
+                return true;
+            }
+        }
+        // Reads card fields and sends data away
+        if ( preg_match( '/card.?num|cc.?num|\bcvv|\bcvc|cc-csc/i', $content )
+            && preg_match( '/sendBeacon|\bfetch\s*\(|XMLHttpRequest|new\s+(?:Image|WebSocket)|\$\.(?:post|ajax)/', $content ) ) {
+            return true;
+        }
+        // A tiny file that only sends the visitor to, or loads a script from, another website
+        // (links in comments, such as a licence, do not count)
+        $code = (string) preg_replace( '#/\*.*?\*/|^\s*//[^\r\n]*#ms', '', $content );
+        return strlen( $content ) < 4096
+            && preg_match( '#(?:https?:)?//[a-z0-9.-]+\.[a-z]{2,}#i', $code )
+            && preg_match( '/location(?:\.href)?\s*=[^=]|location\.(?:replace|assign)\s*\(|createElement\s*\(\s*[\'"](?:script|iframe)|window\.open\s*\(|\bimport\s*\(/i', $code );
+    }
+
+    /**
      * Tells whether a stored finding is still true. Used after an update (old results are
      * checked again with the current rules) and before the Pro cleaner changes anything.
      *
@@ -637,6 +718,9 @@ class Scanner {
             $content = (string) @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
             if ( 'rogue_root_item' === $pattern ) {
                 return $this->is_rogue_root_file( $path, $content );
+            }
+            if ( 'js' === strtolower( (string) pathinfo( $path, PATHINFO_EXTENSION ) ) ) {
+                return self::is_suspicious_script( $content );
             }
             return ! self::is_empty_php_stub( $content ) && ! File_Verifier::is_data_only_php( $content );
         }
@@ -823,6 +907,10 @@ class Scanner {
             // Clean up table
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery
             $wpdb->query( "TRUNCATE TABLE {$wpdb->prefix}NEXURA_scan_queue" );
+
+            // A file can be queued twice (known problem + changed file); the table holds the real number.
+            self::refresh_issue_count();
+            $issues = (int) get_option( 'NEXURA_scan_issues', 0 );
 
             // Save completed time for Smart Scan Delta tracking
             update_option( 'NEXURA_last_completed_scan_time', time(), false );
@@ -1050,13 +1138,7 @@ class Scanner {
                                     }
                                 }
 
-                                $skip_exts  = [ 'css', 'scss', 'less', 'svg', 'mp3', 'mp4', 'mov', 'webm', 'woff', 'woff2', 'ttf', 'eot', 'otf', 'pdf', 'zip', 'tar', 'gz', 'map', 'po', 'mo', 'pot', 'l10n' ];
-                                $image_exts = [ 'jpg', 'jpeg', 'png', 'gif', 'webp', 'ico', 'bmp', 'avif' ];
-                                if ( in_array( $ext, $skip_exts, true ) ) {
-                                    continue;
-                                }
-                                // Real images are skipped after a 16-byte header check; disguised PHP is scanned.
-                                if ( in_array( $ext, $image_exts, true ) && ! self::is_fake_image( $pathname ) ) {
+                                if ( ! self::is_scannable( $pathname ) ) {
                                     continue;
                                 }
 
@@ -1087,47 +1169,10 @@ class Scanner {
                 }
                 
                 // ALWAYS run local scan heuristics (Hybrid Engine)
-                $findings = $this->scan_file( $file_path );
-                    
-                    if ( ! empty( $findings ) ) {
-                        // 1. Context-Aware Whitelisting for popular vendor libraries
-                        if ( $this->is_safe_vendor_path( $file_path ) ) {
-                            // Filter out standard false-positive structural warnings for known vendor files
-                            $filtered_findings = [];
-                            $fp_patterns = [
-                                'eval_execution',
-                                'dynamic_variable_function',
-                                'string_concatenation_obfuscation',
-                                'ghost_threat_detected',
-                                'ghost_malware_detected'
-                            ];
-                            
-                            foreach ( $findings as $finding ) {
-                                $pattern = isset( $finding['pattern'] ) ? $finding['pattern'] : '';
-                                
-                                // Ignore common structural patterns and generic dangerous functions in vendor folders
-                                $is_fp = in_array( $pattern, $fp_patterns, true ) || 
-                                         strpos( $pattern, 'dangerous_function_call_' ) === 0 ||
-                                         strpos( $pattern, 'hex_obfuscation' ) !== false;
-                                         
-                                // If it is NOT a known false positive pattern (e.g. it's a real backdoor signature), keep it
-                                if ( ! $is_fp ) {
-                                    $filtered_findings[] = $finding;
-                                }
-                            }
-                            $findings = $filtered_findings;
-                        }
-                        
-                        // 2. WP.org Cloud Checksum Validation
-                        if ( ! empty( $findings ) && $this->verify_wporg_checksum( $file_path ) ) {
-                            $findings = []; // File is officially from WP.org and unmodified
-                        }
-                    }
-
-                    if ( ! empty( $findings ) ) {
-                        $issues += $this->save_results( $file_path, $findings );
-                    }
-                // Removed the dangling brace here
+                $findings = $this->examine_file( $file_path );
+                if ( ! empty( $findings ) ) {
+                    $issues += $this->save_results( $file_path, $findings );
+                }
             }
 
             // Keep only last 5 for display
@@ -1221,6 +1266,167 @@ class Scanner {
             'recent_files'  => $recent_files,
             'eta'           => $eta
         ];
+    }
+
+    /**
+     * Scans one file and removes findings that are known to be harmless.
+     *
+     * @param string $file_path File path.
+     * @return array Findings.
+     */
+    private function examine_file( $file_path ) {
+        $findings = $this->scan_file( $file_path );
+        if ( empty( $findings ) ) {
+            return [];
+        }
+
+            // 1. Context-Aware Whitelisting for popular vendor libraries
+            if ( $this->is_safe_vendor_path( $file_path ) ) {
+                // Filter out standard false-positive structural warnings for known vendor files
+                $filtered_findings = [];
+                $fp_patterns = [
+                    'eval_execution',
+                    'dynamic_variable_function',
+                    'string_concatenation_obfuscation',
+                    'ghost_threat_detected',
+                    'ghost_malware_detected'
+                ];
+                
+                foreach ( $findings as $finding ) {
+                    $pattern = isset( $finding['pattern'] ) ? $finding['pattern'] : '';
+                    
+                    // Ignore common structural patterns and generic dangerous functions in vendor folders
+                    $is_fp = in_array( $pattern, $fp_patterns, true ) || 
+                             strpos( $pattern, 'dangerous_function_call_' ) === 0 ||
+                             strpos( $pattern, 'hex_obfuscation' ) !== false;
+                             
+                    // If it is NOT a known false positive pattern (e.g. it's a real backdoor signature), keep it
+                    if ( ! $is_fp ) {
+                        $filtered_findings[] = $finding;
+                    }
+                }
+                $findings = $filtered_findings;
+            }
+            
+            // 2. WP.org Cloud Checksum Validation
+            if ( ! empty( $findings ) && $this->verify_wporg_checksum( $file_path ) ) {
+                $findings = []; // File is officially from WP.org and unmodified
+            }
+
+        return $findings;
+    }
+
+    /**
+     * Tells whether a path is this plugin itself (free or Pro folder).
+     *
+     * @param string $path Folder or file.
+     * @return bool
+     */
+    public static function is_own_folder( $path ) {
+        $path    = trailingslashit( wp_normalize_path( $path ) );
+        $plugins = trailingslashit( wp_normalize_path( WP_PLUGIN_DIR ) );
+        $own     = [
+            trailingslashit( wp_normalize_path( NEXURA_PLUGIN_DIR ) ),
+            $plugins . 'nexura-security/',
+            $plugins . 'nexura-security-pro/',
+            $plugins . 'nexura-security-premium/',
+        ];
+        foreach ( $own as $folder ) {
+            if ( 0 === strpos( $path, $folder ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Tells whether a file type can contain harmful code. Real images are skipped after a
+     * 16-byte header check; disguised PHP is scanned.
+     *
+     * @param string $path File path.
+     * @return bool
+     */
+    private static function is_scannable( $path ) {
+        $ext        = strtolower( (string) pathinfo( $path, PATHINFO_EXTENSION ) );
+        $skip_exts  = [ 'css', 'scss', 'less', 'svg', 'mp3', 'mp4', 'mov', 'webm', 'woff', 'woff2', 'ttf', 'eot', 'otf', 'pdf', 'zip', 'tar', 'gz', 'map', 'po', 'mo', 'pot', 'l10n' ];
+        $image_exts = [ 'jpg', 'jpeg', 'png', 'gif', 'webp', 'ico', 'bmp', 'avif' ];
+        return ! in_array( $ext, $skip_exts, true ) && ( ! in_array( $ext, $image_exts, true ) || self::is_fake_image( $path ) );
+    }
+
+    /**
+     * Scans one file outside a full scan and replaces its stored findings.
+     *
+     * @param string $file_path File path.
+     * @return string[] Serious findings that were not known before ("file: rule").
+     */
+    public function rescan_file( $file_path ) {
+        global $wpdb;
+        if ( is_link( $file_path ) ) {
+            return [];
+        }
+        $table    = $wpdb->prefix . 'NEXURA_scan_results';
+        $stored   = sanitize_text_field( $file_path );
+        $findings = self::is_scannable( $file_path ) ? $this->examine_file( $file_path ) : [];
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $known = (array) $wpdb->get_col( $wpdb->prepare( "SELECT pattern FROM {$wpdb->prefix}NEXURA_scan_results WHERE file_path = %s", $stored ) );
+        if ( ! $findings ) {
+            if ( $known ) {
+                $wpdb->delete( $table, [ 'file_path' => $stored ], [ '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+            }
+            return [];
+        }
+        $this->save_results( $file_path, $findings );
+
+        $new = [];
+        foreach ( $findings as $finding ) {
+            if ( in_array( $finding['risk'], [ 'High', 'Critical' ], true ) && ! in_array( sanitize_text_field( $finding['pattern'] ), $known, true ) ) {
+                $new[] = str_replace( wp_normalize_path( ABSPATH ), '', $file_path ) . ': ' . sanitize_text_field( $finding['pattern'] );
+            }
+        }
+        return array_values( array_unique( $new ) );
+    }
+
+    /**
+     * Tells whether a plugin comes from WordPress.org but its official file list is not
+     * available yet. That happens in the first minutes after a new version is released.
+     *
+     * @param string $file_path File path.
+     * @return bool
+     */
+    public function is_official_list_pending( $file_path ) {
+        $base = trailingslashit( wp_normalize_path( WP_PLUGIN_DIR ) );
+        $path = wp_normalize_path( $file_path );
+        if ( 0 !== strpos( $path, $base ) ) {
+            return false;
+        }
+        $folder  = strtok( substr( $path, strlen( $base ) ), '/' ) . '/';
+        $updates = get_site_transient( 'update_plugins' );
+        $hosted  = false;
+        foreach ( [ 'response', 'no_update' ] as $group ) {
+            foreach ( isset( $updates->$group ) ? (array) $updates->$group : [] as $file => $info ) {
+                $info   = (object) $info;
+                $hosted = $hosted || ( 0 === strpos( $file, $folder ) && isset( $info->id ) && 0 === strpos( $info->id, 'w.org/' ) );
+            }
+        }
+        if ( ! $hosted ) {
+            return false;
+        }
+        foreach ( get_plugins() as $file => $data ) {
+            if ( 0 === strpos( $file, $folder ) ) {
+                return ! get_transient( 'nx_chk_' . substr( md5( 'plugin' . rtrim( $folder, '/' ) . $data['Version'] ), 0, 16 ) );
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Tells whether a plugin or theme file is identical to the official WordPress.org copy.
+     *
+     * @param string $file_path File path.
+     * @return bool
+     */
+    public function is_official_file( $file_path ) {
+        return $this->verify_wporg_checksum( $file_path );
     }
 
     /**
@@ -1402,6 +1608,19 @@ class Scanner {
     }
 
     /**
+     * True when a picture, video or PDF contains PHP code.
+     *
+     * The three bytes "<?=" appear by chance in about one of 160 ordinary pictures, so they
+     * only count when readable code or a comment follows them.
+     *
+     * @param string $content File content.
+     * @return bool
+     */
+    public static function has_hidden_php( $content ) {
+        return 1 === preg_match( '~<\?php|<\?=(?:[\t\r\n\x20-\x7e]{8}|\s*/[/*])~i', (string) $content );
+    }
+
+    /**
      * Scans file content that is already in memory. Used by full scans, the real-time
      * scanner and tests, so detection never needs the file to be re-read.
      *
@@ -1418,7 +1637,7 @@ class Scanner {
         $is_js   = in_array( $ext, [ 'js', 'mjs' ], true );
 
         // PHP code hidden inside an image/icon file (later loaded with include).
-        if ( ! $is_php && in_array( $ext, [ 'ico', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp' ], true ) && preg_match( '/<\?php|<\?=/i', $content ) ) {
+        if ( ! $is_php && in_array( $ext, [ 'ico', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp' ], true ) && self::has_hidden_php( $content ) ) {
             $findings[] = [
                 'pattern'     => 'php_hidden_in_image: ' . $ext,
                 'risk'        => 'Critical',
@@ -1490,7 +1709,9 @@ class Scanner {
         
         if ( strpos( wp_normalize_path( $file_path ), wp_normalize_path( $upload_dir['basedir'] ) ) !== false ) {
             $suspicious_exts = array_merge( self::php_executable_extensions(), [ 'pl', 'cgi', 'py', 'js', 'exe', 'bat', 'sh', 'cmd' ] );
-            if ( in_array( $ext, $suspicious_exts, true ) && ! ( $is_php && ( self::is_empty_php_stub( $content ) || File_Verifier::is_data_only_php( $content ) ) ) ) {
+            if ( in_array( $ext, $suspicious_exts, true )
+                && ! ( $is_php && ( self::is_empty_php_stub( $content ) || File_Verifier::is_data_only_php( $content ) ) )
+                && ! ( 'js' === $ext && ! self::is_suspicious_script( $content ) ) ) {
                 $findings[] = [
                     'pattern'     => 'suspicious_upload_ext: ' . $ext,
                     'risk'        => ( $ext === 'js' ) ? 'Medium' : 'High',
@@ -2182,6 +2403,12 @@ class Scanner {
         global $wpdb;
         $table_name = $wpdb->prefix . 'NEXURA_scan_results';
 
+        // A file that is scanned again replaces its old findings.
+        if ( 0 !== strpos( $file_path, 'db_scan:' ) ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+            $wpdb->delete( $table_name, [ 'file_path' => sanitize_text_field( $file_path ) ], [ '%s' ] );
+        }
+
         // One row per file + rule (the first line where it was seen), so the same
         // rule matching on several lines does not inflate the threat count.
         $seen = [];
@@ -2519,8 +2746,8 @@ class Scanner {
             
             $code = wp_remote_retrieve_response_code( $response );
             if ( $code === 404 || $code === 400 ) {
-                // Not on WP.org, cache for 12 hours
-                set_transient( $transient_key, [], 12 * HOUR_IN_SECONDS );
+                // Not on WP.org, or a brand-new version whose list is not ready yet
+                set_transient( $transient_key, [], HOUR_IN_SECONDS );
                 return false;
             } elseif ( $code !== 200 ) {
                 // Other server error (500, 502), cache for a short time

@@ -55,19 +55,25 @@ class reCAPTCHA {
             var forms = document.querySelectorAll('form#loginform, form#registerform, form.woocommerce-form-login, form.woocommerce-form-register');
             forms.forEach(function(form) {
                 form.addEventListener('submit', function(e) {
-                    if ( ! form.querySelector('input[name=\"nexura_recaptcha_token\"]') ) {
-                        e.preventDefault();
-                        grecaptcha.ready(function() {
-                            grecaptcha.execute('" . esc_js( $site_key ) . "', {action: 'submit'}).then(function(token) {
-                                var input = document.createElement('input');
-                                input.type = 'hidden';
-                                input.name = 'nexura_recaptcha_token';
-                                input.value = token;
-                                form.appendChild(input);
-                                form.submit();
-                            });
-                        });
-                    }
+                    if ( form.querySelector('input[name=\"nexura_recaptcha_token\"]') || ! window.grecaptcha ) { return; }
+                    e.preventDefault();
+                    // form.submit() leaves out the button, but WooCommerce looks for its name
+                    var button = e.submitter || form.querySelector('[type=submit][name]');
+                    var add = function(name, value) {
+                        var input = document.createElement('input');
+                        input.type = 'hidden';
+                        input.name = name;
+                        input.value = value;
+                        form.appendChild(input);
+                    };
+                    var send = function(token) {
+                        if ( token ) { add('nexura_recaptcha_token', token); }
+                        if ( button && button.name ) { add(button.name, button.value); }
+                        HTMLFormElement.prototype.submit.call(form);
+                    };
+                    grecaptcha.ready(function() {
+                        grecaptcha.execute('" . esc_js( $site_key ) . "', {action: 'submit'}).then(send, function() { send(''); });
+                    });
                 });
             });
         });
@@ -153,6 +159,12 @@ class reCAPTCHA {
         // Apps (WordPress mobile app, Jetpack, desktop editors) log in through XML-RPC/REST
         // and cannot show a CAPTCHA. Those paths stay protected by brute-force lockout and 2FA.
         if ( ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+            return $user;
+        }
+
+        // Only the forms our script handles; others (page builders, apps) have no token to send.
+        $on_login_page = isset( $GLOBALS['pagenow'] ) && 'wp-login.php' === $GLOBALS['pagenow'];
+        if ( ! $on_login_page && ! isset( $_POST['woocommerce-login-nonce'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
             return $user;
         }
 

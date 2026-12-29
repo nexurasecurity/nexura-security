@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.27] - 2026-12-30
+
+### Critical Fixes
+- **WooCommerce Checkout & Login CAPTCHA:** Fixed classic WooCommerce checkout accepting orders with missing details when WooCommerce Security was on, and fixed CAPTCHA blocking classic checkout orders, My Account login, and password resets when CAPTCHA keys were saved (CAPTCHA is now shown on these forms and renewed after each mistake).
+- **Media Upload False Positives:** Fixed ~1 in 160 ordinary images being rejected on upload as "PHP inside media file" due to three random bytes resembling a PHP tag; real hidden code is still blocked.
+- **Unused Image Finder (Pro):** Now recognizes images in third-party plugin galleries, variation galleries, WPBakery, Elementor, short descriptions, reviews, sliders, settings, and theme files, re-checks before moving files, and runs much faster on large shops.
+- **Threat Intelligence Rules:** Excluded unsuitable cloud rules that flagged ordinary files of paid plugins (e.g., Elementor Pro) as "High" risk; cloud rules never replace built-in rules.
+- **Known Threats Persistence:** Smart Scan and plugin updates no longer remove known threats from the list while files are still infected; one full scan runs in the background after the update.
+- **Force SSL & www Redirects:** Fixed "403 Forbidden" on non-www domains when Force SSL is enabled with a `www` site address (including behind Cloudflare and other proxies); existing `.htaccess` rules are corrected automatically.
+
+### New Features & Improvements
+- **Automatic Post-Install/Update Scan:** Every plugin, theme, or WordPress version is scanned shortly after installation or update, with email alerts if dangerous code is found.
+- **Automated File Integrity:** Records a baseline and checks it daily in small shared-hosting-friendly steps, emailing about PHP files added or changed outside normal updates (files matching WordPress.org are accepted).
+- **Safe Browsing & Setup Alerts:** Added email alerts when Google Safe Browsing flags the site as unsafe, a short setup guide on the dashboard of new sites, a CAPTCHA tab in Login Security, and a dashboard notice when WP-Cron has stopped.
+- **Performance:** Reduced database queries by ~20 per page on WordPress 6.4+.
+
+### Bug Fixes & Accuracy
+- **CAPTCHA & Firewall:** Disabled, unconfigured, or unreachable CAPTCHAs no longer block customers; Google reCAPTCHA v3 no longer stops WooCommerce login; firewall request limits no longer block busy shops behind unknown proxies, and uncertain-reputation visitors are not refused when no CAPTCHA is configured.
+- **WooCommerce Limits (Pro):** Card testing limits now count only failed payments (excluding forgotten fields and cash on delivery) and protect block checkout; coupon, registration, login, and request limits suit shared mobile network IPs and expire on time.
+- **Scanner Accuracy:** Page builder JS files (e.g., Essential Addons, Elementor) in `uploads` are judged by their code rather than flagged as "Suspicious Executable Upload"; old false alarms are cleared after update.
+- **Account, Settings & Logs:** Fixed Pro Account page showing "FREE" and hiding "Upgrade" when licensed, Pro pages staying at "Loading..." after license expiry, email alerts toggle resetting on settings save, Free-copy deletion wiping Pro settings/schedules/quarantine, and firewall "failed to open stream" entries in WooCommerce logs.
+
+---
+
 ## [1.0.26] - 2026-12-26
 
 ### New Features & Defense

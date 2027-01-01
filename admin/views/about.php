@@ -29,7 +29,7 @@ if ( ! defined( 'ABSPATH' ) ) {
                 </li>
                 <li style="margin-bottom: 12px; display: flex; gap: 10px;">
                     <span style="color: #10b981;"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></span> 
-                    <span><strong>Google Safe Browsing Sync:</strong> Integrates directly with Google's API to ensure your domain is never blacklisted for phishing.</span>
+                    <span><strong>Google Safe Browsing Sync:</strong> Asks Google every day whether your site is marked as dangerous, and warns you by email (needs a free API key).</span>
                 </li>
                 <li style="margin-bottom: 12px; display: flex; gap: 10px;">
                     <span style="color: #10b981;"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></span> 

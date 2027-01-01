@@ -68,6 +68,51 @@ class Attack_Logger {
     }
 
     /**
+     * Copies the blocks of the firewall into the attack log. The firewall runs before WordPress
+     * and can only write to its own file, so without this the attack lists showed login attacks only.
+     */
+    public static function import_firewall_log() {
+        global $wpdb;
+        $uploads = wp_upload_dir( null, false );
+        $file    = $uploads['basedir'] . '/nexura-security/attack_log.json';
+        $since   = (int) get_option( 'NEXURA_waf_log_imported', 0 );
+        if ( ! is_readable( $file ) || filemtime( $file ) <= $since ) {
+            return;
+        }
+        $until = time() - 1; // the running second is taken next time, so no entry is lost or doubled
+        $table = $wpdb->prefix . 'NEXURA_attack_logs';
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        if ( 0 !== strcasecmp( (string) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ), $table ) ) {
+            return;
+        }
+        $entries = json_decode( (string) file_get_contents( $file ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+        update_option( 'NEXURA_waf_log_imported', $until, false );
+        foreach ( is_array( $entries ) ? $entries : [] as $entry ) {
+            $time = (int) ( $entry['time'] ?? 0 );
+            if ( $time <= $since || $time > $until || empty( $entry['ip'] ) ) {
+                continue;
+            }
+            $reason  = (string) ( $entry['reason'] ?? '' );
+            $logged  = 0 === strpos( $reason, 'Monitor:' ) || 0 === strpos( $reason, '[Learning]' );
+            $reason  = trim( (string) preg_replace( '/^.*\| Signals:\s*/', '', $reason ) );
+            $country = strtoupper( (string) ( $entry['country'] ?? '' ) );
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            $wpdb->insert(
+                $table,
+                [
+                    'ip_address'   => sanitize_text_field( apply_filters( 'nexura_log_ip', (string) $entry['ip'] ) ),
+                    'country'      => preg_match( '/^(?!XX|T1)[A-Z]{2}$/', $country ) ? $country : 'Unknown',
+                    'attack_type'  => substr( 'Firewall: ' . sanitize_text_field( $reason ), 0, 150 ),
+                    'action_taken' => $logged ? 'Logged only' : 'Blocked',
+                    'timestamp'    => wp_date( 'Y-m-d H:i:s', $time ),
+                ],
+                [ '%s', '%s', '%s', '%s', '%s' ]
+            );
+        }
+        self::cleanup_old_logs( $table );
+    }
+
+    /**
      * Keep only the latest 500 logs.
      */
     private static function cleanup_old_logs( $table_name ) {

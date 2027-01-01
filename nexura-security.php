@@ -4,7 +4,7 @@
  * Plugin Name: Nexura Security – Malware Scanner, Firewall & 2FA
  * Plugin URI: https://wordpress.org/plugins/nexura-security/
  * Description: Enterprise-level WordPress security plugin with malware scanning, file integrity monitoring, vulnerability auditing, and Google Safe Browsing integration.
- * Version: 1.0.27
+ * Version: 1.0.28
  * Author: Nexura Security
  * Author URI: https://profiles.wordpress.org/nexurasecurity/
  * License: GPL-2.0+
@@ -143,7 +143,7 @@ add_action( 'admin_init', function () {
 // phpcs:enable
 // Define Constants
 if ( !defined( 'NEXURA_VERSION' ) ) {
-    define( 'NEXURA_VERSION', '1.0.27' );
+    define( 'NEXURA_VERSION', '1.0.28' );
 }
 if ( !defined( 'NEXURA_PLUGIN_DIR' ) ) {
     define( 'NEXURA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
@@ -300,6 +300,9 @@ if ( !function_exists( 'nexura_fs_uninstall' ) ) {
         wp_clear_scheduled_hook( 'NEXURA_fim_step' );
         wp_clear_scheduled_hook( 'NEXURA_rescan_after_update' );
         wp_clear_scheduled_hook( 'NEXURA_pro_sync' );
+        wp_clear_scheduled_hook( 'NEXURA_recovery_check' );
+        wp_clear_scheduled_hook( 'NEXURA_recovery_step' );
+        wp_clear_scheduled_hook( 'nexura_8_hour_snapshot' );
         wp_clear_scheduled_hook( 'NEXURA_sync_threat_intel' );
         // 4. Delete log and quarantine directories
         $upload_dir = wp_upload_dir();

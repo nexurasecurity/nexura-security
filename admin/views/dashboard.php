@@ -58,7 +58,7 @@ if ( $actual_table_attack_logs && strcasecmp( $actual_table_attack_logs, $table_
             }
         }
     }
-    // -------------------------
+    \Nexura_Security\Attack_Logger::import_firewall_log();
 
     // Pagination setup
     $atk_per_page    = 7;

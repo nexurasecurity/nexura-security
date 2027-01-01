@@ -290,6 +290,9 @@ class NEXURA_Endpoint_WAF {
             // "great product" -- and more ... is normal writing and is not matched.
             'SQLi Comment Injection'     => ['score' => 35, 'pattern' => '/(\/\*!\d*.*?\*\/|[\'"]\s*\)*\s*--[\s-]*$|;\s*--[\s-]*$)/i'],
 
+            // 1; DROP TABLE x : only right after a short value, never inside an article about SQL.
+            'SQLi Stacked Query'         => ['score' => 45, 'pattern' => '/^\s*[\'"]?[\w\-]{0,40}[\'"]?\s*\)*\s*;\s*(?:drop|truncate|alter)\s+table\s+(?:if\s+exists\s+)?`?\w+/i'],
+
             'Command Injection'          => ['score' => 45, 'pattern' => '/(?:\bexec\s+xp_cmdshell\b|;\s*wget\b|;\s*curl\b|;\s*system\s*\(|(?:\|\||&&|[;|`])\s*(?:cat\s+\/etc\/|wget\s+|curl\s+|nc\s+-|ncat\s|bash\s+-|sh\s+-c|\/bin\/(?:ba)?sh\b|chmod\s+[0-7]{3}|whoami\b|uname\s+-a|id\s*(?:;|$))|\$\(\s*(?:curl|wget|cat|id|whoami|bash|sh|nc)\b|`\s*(?:id|whoami|uname|cat\s|curl\s|wget\s))/i'],
             // Writing files through SQL, planting a trigger that brings malware back after cleaning,
             // or adding users and settings directly.
@@ -391,7 +394,7 @@ class NEXURA_Endpoint_WAF {
             'SQLi Boolean Tautology',       'SQLi Functions & Schema',
             'SQLi Comment Injection',       'Path Traversal Probe',
             'Hex/Base64 Obfuscation',       'PHP Object Injection',
-            'AI Attack Tool Marker',
+            'AI Attack Tool Marker',        'SQLi Stacked Query',
         ];
         foreach ( $serious_signals as $sig ) {
             if ( isset( $triggered_signals[ $sig ] ) ) {

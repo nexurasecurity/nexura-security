@@ -1912,6 +1912,8 @@ class Scanner {
                 if ( strpos( $norm_path, wp_normalize_path( WP_CONTENT_DIR ) ) === false ) {
                     if ( $this->verify_core_checksum( $file_path ) ) {
                         $findings = []; // It's an unmodified core file! Clear all findings.
+                    } elseif ( $this->core_list_missing ) {
+                        $findings = $this->drop_known_core_matches( $file_path, $findings );
                     }
                 } 
                 // If it's inside wp-content/plugins, check Plugin Checksums
@@ -1952,8 +1954,15 @@ class Scanner {
                         } ) );
                     } else {
                         // AI confirmed it's malware, add AI note to description
+                        $note = sanitize_text_field( trim( str_replace( 'MALWARE', '', $ai_response ), " \t\r\n:.-" ) );
+                        $note = function_exists( 'mb_substr' ) ? mb_substr( $note, 0, 200 ) : substr( $note, 0, 200 );
+                        // The result table has no place for it, so the reason is kept next to it (newest 200 files).
+                        $notes = (array) get_option( 'NEXURA_ai_notes', [] );
+                        unset( $notes[ md5( $file_path ) ] );
+                        $notes[ md5( $file_path ) ] = $note;
+                        update_option( 'NEXURA_ai_notes', array_slice( $notes, -200, null, true ), false );
                         foreach ( $findings as &$finding ) {
-                            $finding['description'] = '[AI Verified] ' . $finding['description'] . ' - AI Note: ' . sanitize_text_field( str_replace( 'MALWARE', '', $ai_response ) );
+                            $finding['description'] = '[AI Verified] ' . $finding['description'] . ' - AI Note: ' . $note;
                             $finding['confidence'] = 100;
                         }
                         unset( $finding );
@@ -2460,7 +2469,7 @@ class Scanner {
         );
 
         return [
-            'items'       => $items,
+            'items'       => Threat_Guide::add_to( $items ),
             'total_items' => $total_items,
             'total_pages' => $total_pages,
             'current_page'=> $page
@@ -2491,6 +2500,40 @@ class Scanner {
         return $entropy;
     }
 
+    /** Whether the last core check had no file list, for example because WordPress.org was not reachable. */
+    private $core_list_missing = false;
+
+    /**
+     * These original WordPress files contain code that also occurs in malware. The WordPress.org list
+     * proves that they are original. Without the list, only these matches are left out: anything else
+     * found in the same file is still reported.
+     *
+     * @param string $file_path Core file.
+     * @param array  $findings  Findings of this file.
+     * @return array
+     */
+    private function drop_known_core_matches( $file_path, $findings ) {
+        $known = [
+            'wp-admin/includes/class-wp-debug-data.php'       => 'dangerous_function_call_exec',
+            'wp-admin/includes/upgrade.php'                   => 'php_bdoor_stealth_wp_user_creation',
+            'wp-includes/class-snoopy.php'                    => 'dangerous_function_call_exec',
+            'wp-includes/html-api/class-wp-html-processor.php' => 'js_mware_js_document_write_script',
+            'wp-includes/ID3/getid3.lib.php'                  => [ 'dangerous_function_call_shell_exec', 'backtick_shell_exec' ],
+            'wp-includes/ID3/getid3.php'                      => [ 'dangerous_function_call_shell_exec', 'backtick_shell_exec' ],
+            'wp-includes/PHPMailer/PHPMailer.php'             => 'dangerous_function_call_popen',
+            'wp-includes/SimplePie/src/Cache/MySQL.php'       => 'dangerous_function_call_exec',
+            'wp-includes/SimplePie/src/Parser.php'            => 'php_bdoor_xxe_entity_injection',
+            'wp-includes/Text/Diff/Engine/shell.php'          => 'dangerous_function_call_shell_exec',
+        ];
+        $rel   = ltrim( str_replace( wp_normalize_path( ABSPATH ), '', wp_normalize_path( $file_path ) ), '/' );
+        if ( ! isset( $known[ $rel ] ) ) {
+            return $findings;
+        }
+        return array_values( array_filter( $findings, function ( $finding ) use ( $known, $rel ) {
+            return ! in_array( $finding['pattern'] ?? '', (array) $known[ $rel ], true );
+        } ) );
+    }
+
     /**
      * Verifies if a core file is unmodified by checking against WP.org checksums.
      *
@@ -2514,9 +2557,6 @@ class Scanner {
         $checksums = get_transient( $cache_key );
 
         if ( false === $checksums ) {
-            $url = 'https://api.wordpress.org/core/checksums/1.0/?version=' . $version . '&locale=' . $locale;
-            $response = wp_remote_get( $url, [ 'timeout' => 10 ] );
-            
             $checksums = [];
             // Some locales have no checksum set; fall back to en_US (same core PHP files).
             foreach ( array_unique( [ $locale, 'en_US' ] ) as $try_locale ) {
@@ -2536,6 +2576,7 @@ class Scanner {
             set_transient( $cache_key, $checksums, empty( $checksums ) ? 15 * MINUTE_IN_SECONDS : 7 * DAY_IN_SECONDS );
         }
 
+        $this->core_list_missing = empty( $checksums );
         if ( is_array( $checksums ) && isset( $checksums[ $rel_path ] ) ) {
             $expected_hash = $checksums[ $rel_path ];
             $actual_hash = md5_file( $file_path );

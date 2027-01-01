@@ -32,6 +32,9 @@ class Deactivator {
             'NEXURA_sync_threat_intel',
             'NEXURA_sync_cloudflare_ips',
             'NEXURA_send_alert_digest',
+            'NEXURA_recovery_check',
+            'NEXURA_recovery_step',
+            'nexura_8_hour_snapshot',
         ];
         foreach ( $cron_hooks as $hook ) {
             wp_clear_scheduled_hook( $hook );

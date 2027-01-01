@@ -29,6 +29,8 @@ class Cron_Audit {
             'wp_scheduled_delete', 'wp_scheduled_auto_draft_delete', 
             'delete_expired_transients', 'wp_privacy_delete_old_export_files',
             'recovery_mode_clean_expired_keys', 'wp_site_health_scheduled_check',
+            'do_pings', 'publish_future_post', 'importer_scheduled_cleanup',
+            'upgrader_scheduled_cleanup', 'update_network_counts',
             'updraft_backup', 'woocommerce_tracker_send_event', 'action_scheduler_run_queue'
         ];
 

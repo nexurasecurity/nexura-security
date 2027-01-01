@@ -5,7 +5,7 @@
   <br><br>
   <img src="https://img.shields.io/badge/Requires_WP-5.8+-blue.svg?style=for-the-badge" alt="Requires WP">
   <img src="https://img.shields.io/badge/Requires_PHP-7.4+-blue.svg?style=for-the-badge" alt="Requires PHP">
-  <img src="https://img.shields.io/badge/Version-1.0.27-orange.svg?style=for-the-badge" alt="Version">
+  <img src="https://img.shields.io/badge/Version-1.0.28-orange.svg?style=for-the-badge" alt="Version">
   <img src="https://img.shields.io/badge/Tested_up_to-7.2-green.svg?style=for-the-badge" alt="Tested WP">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv2-blue.svg?style=for-the-badge" alt="License"></a>
   <br>
@@ -22,6 +22,11 @@
 Whether you run a personal blog, an online store, or a business website, Nexura Security gives you advanced protection designed for low performance overhead.
 
 🔗 **[Download Free on WordPress.org](https://wordpress.org/plugins/nexura-security/)** | 🌐 **[nexurasecurity.com](https://nexurasecurity.com)** | 📋 **[Changelog](CHANGELOG.md)**
+
+## 🎬 Watch the Videos
+
+* **Free version: how to secure your WordPress website from hackers, step by step** — [Watch on YouTube](https://www.youtube.com/watch?v=IIGpXNCJ63g)
+* **Pro version: how to fix a hacked WordPress site, with AI malware removal** — [Watch on YouTube](https://www.youtube.com/watch?v=5zMooW1SFSk)
 
 ## ⚡ Why Choose Nexura Security?
 

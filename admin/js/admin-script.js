@@ -470,15 +470,15 @@ jQuery(document).ready(function($) {
 
         renderTable: function(data) {
             var items = data.items || data; // Fallback just in case
-            var html = '<table class="wp-list-table widefat fixed striped">';
+            var html = '<table class="wp-list-table widefat fixed striped nexura-issues-table">';
             
             var isPro = (typeof NEXURA_PRO_ajax !== 'undefined');
             var headers = [];
 
             // In Free version, display File Path & Line directly so users can investigate threats
             if (!isPro) {
-                headers.push('<th style="width: 38%;">File / Database Path</th>');
-                headers.push('<th style="width: 10%;">Line</th>');
+                headers.push('<th>File / Database Path</th>');
+                headers.push('<th>Line</th>');
             }
 
             headers.push('<th>Detected Pattern</th>');
@@ -488,7 +488,7 @@ jQuery(document).ready(function($) {
             $(document).trigger('nexura_issues_table_headers', [headers]);
 
             if (!isPro) {
-                headers.push('<th style="width: 170px;">Action</th>');
+                headers.push('<th>Action</th>');
             }
             
             html += '<thead><tr>' + headers.join('') + '</tr></thead>';
@@ -543,7 +543,14 @@ jQuery(document).ready(function($) {
                 }
 
                 var safeMalwareName = $('<div>').text(malwareName).html();
-                rowData.push('<td><strong>' + safeMalwareName + '</strong></td>');
+                // Why it was reported and what to do now, in plain words (all text is escaped)
+                var esc = function(text) { return $('<div>').text(text == null ? '' : text).html(); };
+                var guide = item.why ? '<p class="nexura-threat-why">' + esc(item.why) + '</p>' : '';
+                if (item.ai) guide += '<p class="nexura-threat-ai">' + esc(item.ai) + '</p>';
+                if ($.isArray(item.todo) && item.todo.length) {
+                    guide += '<details class="nexura-threat-todo"><summary>' + esc(NEXURA_ajax.what_to_do || 'What should I do?') + '</summary><ol><li>' + $.map(item.todo, esc).join('</li><li>') + '</li></ol></details>';
+                }
+                rowData.push('<td><strong>' + safeMalwareName + '</strong>' + guide + '</td>');
                 rowData.push('<td class="' + riskClass + '">' + riskScore + '</td>');
 
                 // Trigger hook so PRO can add File Path, Line, Action columns
@@ -946,10 +953,10 @@ jQuery(document).ready(function($) {
                         } else {
                             var details = '<ul>';
                             $.each(response.data.details, function(i, match) {
-                                details += '<li>Threat Type: <strong>' + match.threatType + '</strong></li>';
+                                details += '<li>Threat Type: <strong>' + $('<i>').text(match.threatType).html() + '</strong></li>';
                             });
                             details += '</ul>';
-                            $results.html('<div class="notice notice-error inline"><p><strong>Warning!</strong> Google has flagged this site.</p>' + details + '</div>');
+                            $results.html('<div class="notice notice-error inline"><p><strong>Warning!</strong> Google has flagged this site. Follow the steps below, then ask Google for a review.</p>' + details + '</div>');
                         }
                     } else {
                         $results.html('<div class="notice notice-error inline"><p>' + (response.data.message || 'Check failed.') + '</p></div>');
@@ -1345,13 +1352,13 @@ jQuery(document).ready(function($) {
                 if (isImage) {
                     preview = '<img src="' + fileUrl + '" style="width:40px; height:40px; border-radius:4px; object-fit:cover;">';
                 } else if (file.mime_type.indexOf('pdf') !== -1) {
-                    preview = '<span style="font-size:24px;">????</span>';
+                    preview = '<span style="font-size:12px; font-weight:700; color:#94a3b8;">PDF</span>';
                 } else if (file.mime_type.indexOf('zip') !== -1 || file.mime_type.indexOf('archive') !== -1) {
-                    preview = '<span style="font-size:24px;">????</span>';
+                    preview = '<span style="font-size:12px; font-weight:700; color:#94a3b8;">ZIP</span>';
                 } else if (file.mime_type.indexOf('video') !== -1) {
-                    preview = '<span style="font-size:24px;">????</span>';
+                    preview = '<span style="font-size:12px; font-weight:700; color:#94a3b8;">Video</span>';
                 } else {
-                    preview = '<span style="font-size:24px;">????</span>';
+                    preview = '<span style="font-size:12px; font-weight:700; color:#94a3b8;">File</span>';
                 }
                 
                 var typeClass = file.mime_type.split('/')[0];
@@ -2036,11 +2043,11 @@ jQuery(document).ready(function($) {
             new Chart(ctxTrend.getContext('2d'), {
                 type: 'line',
                 data: {
-                    labels: NEXURA_ajax.malware_trend.labels.slice().reverse(),
+                    labels: NEXURA_ajax.malware_trend.labels,
                     datasets: [
                         {
                             label: 'High Risk',
-                            data: NEXURA_ajax.malware_trend.high.slice().reverse(),
+                            data: NEXURA_ajax.malware_trend.high,
                             borderColor: '#ef4444',
                             backgroundColor: 'rgba(239, 68, 68, 0.1)',
                             borderWidth: 2,
@@ -2049,7 +2056,7 @@ jQuery(document).ready(function($) {
                         },
                         {
                             label: 'Medium Risk',
-                            data: NEXURA_ajax.malware_trend.medium.slice().reverse(),
+                            data: NEXURA_ajax.malware_trend.medium,
                             borderColor: '#f59e0b',
                             backgroundColor: 'rgba(245, 158, 11, 0.1)',
                             borderWidth: 2,

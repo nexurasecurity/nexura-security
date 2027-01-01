@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Probe_Guard {
 
 	/** Files that only a scanner asks for. */
-	const SENSITIVE = '~(?:/\.(?:env|git|svn|hg|aws|ssh|vscode|npmrc|htpasswd)(?:[/.]|$)|/wp-config[^/]*\.(?:bak|old|orig|save|swp|txt|zip)|/wp-config\.php[^/]+$|/(?:backup|dump|database|db|site|www|public_html|wordpress)[\w.-]*\.(?:sql|zip|tar|gz|tgz|rar|7z|bak)$|\.sql(?:\.gz|\.zip)?$|/(?:phpinfo|info|adminer[\w.-]*|shell|cmd|eval-stdin)\.php$|/(?:phpmyadmin|pma|actuator|cgi-bin|server-status)(?:/|$)|/id_rsa|/composer\.(?:json|lock)$|\.(?:jsp|jspx|aspx?|cgi)$|/zz+[-_]?(?:nonexistent|notexist))~i';
+	const SENSITIVE = '~(?:/\.(?:env|git|svn|hg|aws|ssh|vscode|npmrc|htpasswd)(?:[/.]|$)|/wp-config[^/]*\.(?:bak|old|orig|save|swp|txt|zip)|/wp-config\.php[^/]+$|/(?:backup|dump|database|db|site|www|public_html|wordpress)[\w.-]*\.(?:sql|zip|tar|gz|tgz|rar|7z|bak)$|\.sql(?:\.gz|\.zip)?$|/(?:phpinfo|info|adminer[\w.-]*|shell|cmd|eval-stdin)\.php$|/(?:phpmyadmin|pma|actuator|cgi-bin|server-status)(?:/|$)|/id_rsa|/debug\.log$|/composer\.(?:json|lock)$|\.(?:jsp|jspx|aspx?|cgi)$|/zz+[-_]?(?:nonexistent|notexist))~i';
 
 	/** Missing images, styles and fonts are a fault of the page, not of the visitor. */
 	const STATIC_FILE = '~\.(?:jpe?g|png|gif|webp|avif|svg|ico|css|js|woff2?|ttf|eot|otf|mp[34]|webm|ogg|pdf)$~i';

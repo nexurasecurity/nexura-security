@@ -339,6 +339,9 @@ jQuery(document).ready(function($) {
                         return node.data('type') === 'malware' ? 10 : 1;
                     },
                     levelWidth: function() { return 1; },
+                    startAngle: Math.PI / 6, // no file directly above or below the target, where the names met
+                    minNodeSpacing: 70,
+                    nodeDimensionsIncludeLabels: true,
                     padding:    45,
                     fit:        true
                 },

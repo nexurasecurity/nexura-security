@@ -1009,6 +1009,7 @@ class Admin {
             'site_url'       => esc_url_raw( site_url( '/' ) ),
             'ajax_url'       => esc_url_raw( admin_url( 'admin-ajax.php' ) ),
             'nonce'          => wp_create_nonce( 'wp_rest' ),
+            'what_to_do'     => __( 'What should I do?', 'nexura-security' ),
             'plan'           => $plan,
             'high_issues'    => $high_count,
             'medium_issues'  => $medium_count,

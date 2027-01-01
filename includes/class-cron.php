@@ -240,7 +240,7 @@ class Cron {
         $response = $gsb->check_site();
         if ( isset($response['error']) ) {
             if ( class_exists( '\Nexura_Security\Logger' ) ) {
-                Logger::log( 'Scheduled GSB Check error: ' . $response['error'] );
+                Logger::log( 'Scheduled GSB Check error: ' . ( isset( $response['message'] ) ? $response['message'] : 'unknown' ) );
             }
         } elseif ( !$response['safe'] ) {
             if ( class_exists( '\Nexura_Security\Logger' ) ) {
@@ -261,6 +261,7 @@ class Cron {
      * Callback to clean up old logs based on retention policy.
      */
     public function run_log_cleanup() {
+        Attack_Logger::import_firewall_log(); // before the firewall file drops its oldest entries
         $retention_days = (int) get_option( 'NEXURA_log_retention', 30 );
         if ( $retention_days === 0 ) {
             return; // 0 means keep forever
